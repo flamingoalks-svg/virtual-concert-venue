@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Кабинет организатора — Виртуальная концертная площадка</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/api.js"></script>
+</head>
+<body>
+<header>
+  <h1>Виртуальная концертная площадка</h1>
+  <a href="/">Кабинет организатора</a>
+  <a href="/buy.html">Покупка и возврат билета</a>
+</header>
+<main>
+  <section>
+    <h2>Новое мероприятие</h2>
+    <form id="create">
+      <label>Площадка<select name="venueId" id="venue"></select></label>
+      <label>Название<input name="title" required value="Учебный концерт"></label>
+      <label>Начало (дата и время)<input name="startsLocal" type="datetime-local" required></label>
+      <label>Длительность записи, с<input name="durationSec" type="number" min="1" value="180" required></label>
+      <label>Вместимость экземпляра зала<input name="capacity" type="number" min="1" value="50" required></label>
+      <label>Цена билета, ₽<input name="priceRub" type="number" min="0" step="0.01" value="1500" required></label>
+      <label>Ссылка на запись<input name="recordingUrl" value="/media/performance.mp4" required></label>
+      <button type="submit">Создать мероприятие</button>
+    </form>
+    <div class="msg" id="createMsg"></div>
+  </section>
+
+  <section>
+    <h2>Площадка по шаблону</h2>
+    <form id="venueForm">
+      <label>Шаблон<select name="templateVenueId" id="template"></select></label>
+      <label>Название новой площадки<input name="title" required placeholder="Например, Малый зал"></label>
+      <button type="submit">Создать площадку</button>
+    </form>
+    <div class="msg" id="venueMsg"></div>
+  </section>
+
+  <section>
+    <h2>Мероприятия</h2>
+    <table>
+      <thead><tr><th>Код</th><th>Название</th><th>Начало</th><th>Длительность</th><th>Цена</th><th>Состояние</th><th></th></tr></thead>
+      <tbody id="events"></tbody>
+    </table>
+  </section>
+
+  <section id="report" hidden>
+    <h2 id="reportTitle"></h2>
+    <div class="row" id="stats"></div>
+    <h2 style="margin-top:16px">Экземпляры зала</h2>
+    <table><thead><tr><th>Экземпляр</th><th>Зрителей</th><th>Вместимость</th></tr></thead><tbody id="instances"></tbody></table>
+    <h2 style="margin-top:16px">Журнал заявок на возврат</h2>
+    <table>
+      <thead><tr><th>№</th><th>Билет</th><th>Заявитель</th><th>Время</th><th>Основание</th><th>Решение</th><th>Доля</th><th>Сумма</th></tr></thead>
+      <tbody id="refunds"></tbody>
+    </table>
+    <div class="row" style="margin-top:14px">
+      <button class="danger" id="cancelBtn">Отменить мероприятие</button>
+      <input id="blockEmail" placeholder="email зрителя для стоп-листа">
+      <button class="secondary" id="blockBtn">Запретить вход</button>
+    </div>
+    <div class="msg" id="reportMsg"></div>
+  </section>
+</main>
+<script>
+let current = null;
+let venues = [];
+
+async function loadVenues() {
+  venues = (await api('GET', '/api/venues')).venues;
+  const opts = venues.map(v => `<option value="${v.id}">${esc(v.title)} (${v.viewpoints.length} точки обзора)</option>`).join('');
+  document.getElementById('venue').innerHTML = opts;
+  document.getElementById('template').innerHTML = opts;
+}
+
+async function loadEvents() {
+  const events = (await api('GET', '/api/events')).events;
+  document.getElementById('events').innerHTML = events.map(e => `
+    <tr><td><code>${e.id}</code></td><td>${esc(e.title)}<br><small>${esc(e.venueTitle)}</small></td>
+    <td>${dt(e.startsAt)}</td><td>${e.durationSec} с</td><td>${rub(e.priceKop)}</td>
+    <td>${e.cancelled ? '<span class="pill CANCELLED">отменено</span>' : '<span class="pill PAID">продажа открыта</span>'}</td>
+    <td><button class="secondary" onclick="openReport('${e.id}')">Отчёт</button></td></tr>`).join('');
+}
+
+async function openReport(id) {
+  current = id;
+  const r = await api('GET', '/api/events/' + id);
+  document.getElementById('report').hidden = false;
+  document.getElementById('reportTitle').textContent = `${r.event.id} — ${r.event.title}`;
+  const counts = Object.entries(r.ticketsByState).map(([k, v]) => `<span class="pill ${k}">${STATE_TITLES[k]}: ${v}</span>`).join(' ');
+  document.getElementById('stats').innerHTML = counts +
+    ` <span class="pill">зрителей в зале: ${r.totalViewers}</span> <span class="pill">возвращено: ${rub(r.refundedKop)}</span>`;
+  document.getElementById('instances').innerHTML = r.instances.map(i =>
+    `<tr><td>№${i.number}</td><td>${i.viewers}</td><td>${i.capacity}</td></tr>`).join('') || '<tr><td colspan="3">зрителей ещё не было</td></tr>';
+  document.getElementById('refunds').innerHTML = r.refunds.map(x => `
+    <tr><td>${x.id}</td><td><code>${x.ticketCode}</code></td><td>${esc(x.requester)}</td><td>${dt(x.requestedAt)}</td>
+    <td>${x.basis === 'EVENT_CANCELLATION' ? 'отмена мероприятия' : 'отказ зрителя'}</td>
+    <td>${x.approved ? 'удовлетворена' : 'отказ: ' + esc(x.rejectReason)}</td><td>${x.percent} %</td><td>${rub(x.amountKop)}</td></tr>`).join('')
+    || '<tr><td colspan="8">заявок нет</td></tr>';
+  document.getElementById('cancelBtn').disabled = r.event.cancelled;
+}
+
+document.getElementById('create').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  const msg = document.getElementById('createMsg');
+  try {
+    const e = await api('POST', '/api/events', {
+      venueId: f.get('venueId'), title: f.get('title'),
+      startsAt: new Date(f.get('startsLocal')).toISOString(),
+      durationSec: f.get('durationSec'), capacity: f.get('capacity'),
+      priceKop: Math.round(parseFloat(f.get('priceRub')) * 100), recordingUrl: f.get('recordingUrl'),
+    });
+    show(msg, `Создано мероприятие ${e.id}. Ссылка для покупки: ${location.origin}/buy.html?event=${e.id}`, true);
+    loadEvents();
+  } catch (e) { show(msg, e.message, false); }
+});
+
+document.getElementById('venueForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  const tpl = venues.find(v => String(v.id) === f.get('templateVenueId'));
+  const msg = document.getElementById('venueMsg');
+  try {
+    const v = await api('POST', '/api/venues', { organizerId: tpl.organizerId, title: f.get('title'), templateVenueId: tpl.id });
+    show(msg, `Создана площадка «${v.title}» с ${v.viewpoints.length} точками обзора`, true);
+    loadVenues();
+  } catch (e) { show(msg, e.message, false); }
+});
+
+document.getElementById('cancelBtn').addEventListener('click', async () => {
+  const msg = document.getElementById('reportMsg');
+  if (!confirm('Отменить мероприятие ' + current + '? Все оплаченные билеты будут аннулированы с полным возвратом.')) return;
+  try {
+    const r = await api('POST', `/api/events/${current}/cancel`);
+    show(msg, `Аннулировано билетов: ${r.annulled}, к возврату ${rub(r.refundKop)}, закрыто сеансов: ${r.closedSessions}`, true);
+    loadEvents(); openReport(current);
+  } catch (e) { show(msg, e.message, false); }
+});
+
+document.getElementById('blockBtn').addEventListener('click', async () => {
+  const msg = document.getElementById('reportMsg');
+  try {
+    await api('POST', `/api/events/${current}/block`, { email: document.getElementById('blockEmail').value });
+    show(msg, 'Зритель добавлен в стоп-лист', true);
+  } catch (e) { show(msg, e.message, false); }
+});
+
+const start = new Date(Date.now() + 5 * 60000);
+start.setSeconds(0, 0);
+document.querySelector('[name=startsLocal]').value =
+  new Date(start.getTime() - start.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+loadVenues().then(loadEvents);
+</script>
+</body>
+</html>
