@@ -1,0 +1,28 @@
+{
+    "name": "VCV.Client.Editor",
+    "rootNamespace": "Vcv.ClientEditor",
+    "references": [
+        "VCV.Client",
+        "UnityEngine.UI",
+        "WebXR",
+        "Unity.RenderPipelines.Core.Runtime",
+        "Unity.RenderPipelines.Universal.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.de-panther.webxr",
+            "expression": "0.22.0",
+            "define": "VCV_WEBXR"
+        }
+    ],
+    "noEngineReferences": false
+}
