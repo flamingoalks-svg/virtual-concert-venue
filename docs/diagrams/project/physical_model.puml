@@ -1,0 +1,120 @@
+@startuml
+skinparam defaultFontName "Liberation Serif"
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam roundCorner 0
+skinparam linetype ortho
+skinparam dpi 200
+skinparam class {
+  BackgroundColor white
+  BorderColor black
+  ArrowColor black
+}
+hide circle
+hide methods
+hide stereotypes
+entity "organizer\n«Организатор»" as organizer {
+  * organizer_id : BIGINT <<PK>>
+  --
+  * title : VARCHAR(200)
+  * email : VARCHAR(254)
+}
+entity "venue\n«Площадка»" as venue {
+  * venue_id : BIGINT <<PK>>
+  --
+  * organizer_id : BIGINT <<FK>>
+  * title : VARCHAR(200)
+}
+entity "viewpoint\n«Точка обзора»" as viewpoint {
+  * viewpoint_id : BIGINT <<PK>>
+  --
+  * venue_id : BIGINT <<FK>>
+  * title : VARCHAR(100)
+  * panorama_file : VARCHAR(255)
+  * sort_order : SMALLINT
+  * pos_x : REAL
+  * pos_y : REAL
+  * pos_z : REAL
+}
+entity "event\n«Мероприятие»" as event {
+  * event_id : VARCHAR(20) <<PK>>
+  --
+  * venue_id : BIGINT <<FK>>
+  * title : VARCHAR(200)
+  * starts_at : TIMESTAMPTZ
+  * duration_sec : INTEGER
+  * recording_url : VARCHAR(500)
+  * instance_capacity : INTEGER
+  * price_kop : BIGINT
+  * cancelled : BOOLEAN
+}
+entity "viewer\n«Зритель»" as viewer {
+  * viewer_id : BIGINT <<PK>>
+  --
+  * email : VARCHAR(254)
+    display_name : VARCHAR(100)
+}
+entity "ticket\n«Билет»" as ticket {
+  * ticket_code : VARCHAR(20) <<PK>>
+  --
+  * event_id : VARCHAR(20) <<FK>>
+  * buyer_id : BIGINT <<FK>>
+    viewer_id : BIGINT <<FK>>
+  * price_kop : BIGINT
+  * state : VARCHAR(10)
+  * reserved_at : TIMESTAMPTZ
+}
+entity "ticket_transition\n«Переход состояния билета»" as ticket_transition {
+  * transition_id : BIGINT <<PK>>
+  --
+  * ticket_code : VARCHAR(20) <<FK>>
+  * seq_no : INTEGER
+  * from_state : VARCHAR(10)
+  * to_state : VARCHAR(10)
+  * happened_at : TIMESTAMPTZ
+  * reason : VARCHAR(200)
+}
+entity "refund_request\n«Заявка на возврат»" as refund_request {
+  * request_id : BIGINT <<PK>>
+  --
+  * ticket_code : VARCHAR(20) <<FK>>
+    viewer_id : BIGINT <<FK>>
+    organizer_id : BIGINT <<FK>>
+  * requested_at : TIMESTAMPTZ
+  * basis : VARCHAR(20)
+  * approved : BOOLEAN
+  * percent : SMALLINT
+  * amount_kop : BIGINT
+    reject_reason : VARCHAR(200)
+}
+entity "hall_instance\n«Экземпляр зала»" as hall_instance {
+  * instance_id : BIGINT <<PK>>
+  --
+  * event_id : VARCHAR(20) <<FK>>
+  * number : INTEGER
+  * viewer_count : INTEGER
+}
+entity "hall_session\n«Сеанс»" as hall_session {
+  * session_id : BIGINT <<PK>>
+  --
+  * ticket_code : VARCHAR(20) <<FK>>
+  * instance_id : BIGINT <<FK>>
+    viewpoint_id : BIGINT <<FK>>
+  * started_at : TIMESTAMPTZ
+    ended_at : TIMESTAMPTZ
+}
+organizer ||--o{ venue
+venue ||--o{ viewpoint
+venue ||--o{ event
+event ||--o{ ticket
+viewer ||--o{ ticket
+viewer |o--o{ ticket
+ticket ||--o{ ticket_transition
+ticket ||--o{ refund_request
+viewer |o--o{ refund_request
+organizer |o--o{ refund_request
+event ||--o{ hall_instance
+ticket ||--o{ hall_session
+hall_instance ||--o{ hall_session
+viewpoint |o--o{ hall_session
+@enduml
