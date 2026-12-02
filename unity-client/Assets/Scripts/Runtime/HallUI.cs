@@ -82,6 +82,7 @@ namespace Vcv.Client
                 var tag = b.GetComponent<ViewpointTag>();
                 var colors = b.colors;
                 colors.normalColor = tag.id == id ? new Color(0.35f, 0.42f, 0.95f) : new Color(0.25f, 0.27f, 0.36f);
+                colors.selectedColor = colors.normalColor; // иначе выбранная кнопка белая и надпись не видна
                 b.colors = colors;
             }
         }
@@ -104,6 +105,7 @@ namespace Vcv.Client
             var colors = btn.colors;
             colors.normalColor = new Color(0.25f, 0.27f, 0.36f);
             colors.highlightedColor = new Color(0.4f, 0.45f, 0.8f);
+            colors.selectedColor = colors.normalColor;
             btn.colors = colors;
             btn.onClick.AddListener(() => ViewpointClicked?.Invoke(id));
             var textGo = new GameObject("Текст", typeof(RectTransform), typeof(Text));

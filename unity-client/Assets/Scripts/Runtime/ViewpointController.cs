@@ -17,6 +17,8 @@ namespace Vcv.Client
         public Material skybox;
         [Tooltip("Каталог панорам внутри Resources")]
         public string resourceFolder = "Panoramas";
+        [Tooltip("Точка, на которую направляется взгляд после перехода (центр экрана сцены)")]
+        public Vector3 aimPoint = new Vector3(0f, 5.125f, 0f);
 
         public event Action<ViewpointDto> Changed;
 
@@ -44,6 +46,9 @@ namespace Vcv.Client
             {
                 // y точки обзора — высота глаз; камера внутри объекта стоит на нулевой высоте
                 rig.position = new Vector3(vp.x, vp.y, vp.z);
+                // без шлема камера сразу смотрит на экран: из точки «У сцены» экран выше уровня глаз
+                var look = rig.GetComponentInChildren<LookController>();
+                if (look != null && look.isActiveAndEnabled) look.AimAt(aimPoint);
             }
             var tex = Panorama(vp.panorama);
             if (tex != null && skybox != null)

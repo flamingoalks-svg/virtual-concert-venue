@@ -62,7 +62,7 @@ java -jar target/virtual-concert-server-0.1.0-jar-with-dependencies.jar
 | `VCV_DB_URL` | `jdbc:postgresql://localhost:5432/vcv` |
 | `VCV_DB_USER`, `VCV_DB_PASSWORD` | `postgres`, пусто |
 | `VCV_TEST_DB_URL` (для `mvn test`) | `jdbc:postgresql://localhost:5432/vcv_test` |
-| `VCV_PORT` | `8080` |
+| `VCV_PORT` | `8090` (порт 8080 часто занят другими программами) |
 | `VCV_MEDIA_DIR` | `../unity-client/Assets/StreamingAssets` (запись выступления) |
 | `VCV_CLIENT_DIR` | `../unity-client/Build/WebGL` (сборка клиента) |
 
@@ -70,12 +70,12 @@ java -jar target/virtual-concert-server-0.1.0-jar-with-dependencies.jar
 
 ## Основные сценарии
 
-1. **Организатор** открывает `http://localhost:8080/`, создаёт мероприятие на шаблонной площадке
+1. **Организатор** открывает `http://localhost:8090/`, создаёт мероприятие на шаблонной площадке
    (дата начала, длительность записи, вместимость экземпляра, цена) и получает ссылку на продажу.
-2. **Покупатель** на странице `http://localhost:8080/buy.html` бронирует билет, оплачивает его
+2. **Покупатель** на странице `http://localhost:8090/buy.html` бронирует билет, оплачивает его
    (кнопка «Оплатить (тестовый платёж)» заменяет ответ платёжного сервиса) и получает код билета.
    Там же подаётся заявка на возврат: доля считается по ст. 52.1 Основ законодательства о культуре.
-3. **Зритель** запускает клиент Unity (в редакторе или сборку WebGL `http://localhost:8080/client/index.html`),
+3. **Зритель** запускает клиент Unity (в редакторе или сборку WebGL `http://localhost:8090/client/index.html`),
    вводит код мероприятия, код билета и email и входит в зал: видит запись на экране сцены синхронно
    с остальными, переходит между точками обзора, видит аватары и реакции зрителей своего экземпляра.
 4. **Организатор** в отчёте мероприятия видит билеты по состояниям, заполненность экземпляров зала
@@ -85,7 +85,7 @@ java -jar target/virtual-concert-server-0.1.0-jar-with-dependencies.jar
 Нагрузочный сценарий (120 имитируемых зрителей, нужен только Python 3):
 
 ```bash
-python server/tools/simulate_viewers.py --server http://localhost:8080 --viewers 120 --seconds 30
+python server/tools/simulate_viewers.py --server http://localhost:8090 --viewers 120 --seconds 30
 ```
 
 ## Где тесты

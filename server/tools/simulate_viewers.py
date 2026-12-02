@@ -7,7 +7,7 @@
 и расхождение позиции воспроизведения между зрителями.
 
 Запуск (нужен только Python 3, без сторонних библиотек):
-    python simulate_viewers.py --server http://localhost:8080 --viewers 120 --seconds 30
+    python simulate_viewers.py --server http://localhost:8090 --viewers 120 --seconds 30
 """
 import argparse
 import json
@@ -32,7 +32,7 @@ def call(base, method, path, **params):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--server", default="http://localhost:8080")
+    ap.add_argument("--server", default="http://localhost:8090")
     ap.add_argument("--viewers", type=int, default=120)
     ap.add_argument("--capacity", type=int, default=50)
     ap.add_argument("--seconds", type=int, default=30)

@@ -62,6 +62,25 @@ namespace Vcv.Client
             }
         }
 
+        [Tooltip("Насколько выше горизонта может быть цель, чтобы взгляд оставался горизонтальным, градусы")]
+        public float comfortableElevation = 15f;
+
+        /// <summary>
+        /// Повернуть взгляд на точку зала (центр экрана сцены) после переноса в точку обзора.
+        /// Поворот по горизонтали — точно на цель. Голова поднимается только настолько,
+        /// чтобы цель оказалась не выше <see cref="comfortableElevation"/> над центром кадра:
+        /// из партера и с балкона взгляд остаётся горизонтальным, у сцены — поднимается к экрану.
+        /// </summary>
+        public void AimAt(Vector3 target)
+        {
+            Vector3 d = target - transform.position;
+            float horizontal = new Vector2(d.x, d.z).magnitude;
+            float elevation = Mathf.Atan2(d.y, horizontal) * Mathf.Rad2Deg;
+            yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+            pitch = Mathf.Clamp(-Mathf.Max(0f, elevation - comfortableElevation), minPitch, maxPitch);
+            Apply();
+        }
+
         private void Rotate(Vector2 delta)
         {
             // зритель «тянет» панораму: движение вправо поворачивает взгляд влево

@@ -12,12 +12,20 @@ namespace Vcv.Client
     {
         public const float MinRadius = 0.9f;
         public const float MaxRadius = 2.6f;
+        /// <summary>
+        /// Аватары не ставятся в сектор ±60° вокруг направления на сцену (−Z):
+        /// иначе сосед по точке обзора закрывает зрителю экран.
+        /// </summary>
+        public const double FreeSectorHalfAngle = Math.PI / 3;
 
         /// <summary>Смещение (dx, dz) в метрах относительно точки обзора.</summary>
         public static void Offset(string label, out float dx, out float dz)
         {
             uint h = Fnv1a(label ?? "");
-            double angle = (h & 0xFFFF) / 65536.0 * 2 * Math.PI;
+            // направление на сцену — угол −90° (dz < 0); допустимы углы от −90°+60° до 270°−60°
+            double start = -Math.PI / 2 + FreeSectorHalfAngle;
+            double span = 2 * Math.PI - 2 * FreeSectorHalfAngle;
+            double angle = start + (h & 0xFFFF) / 65536.0 * span;
             double r = MinRadius + ((h >> 16) & 0xFFFF) / 65536.0 * (MaxRadius - MinRadius);
             dx = (float)(Math.Cos(angle) * r);
             dz = (float)(Math.Sin(angle) * r);

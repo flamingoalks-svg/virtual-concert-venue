@@ -18,7 +18,7 @@ import ru.mirea.vcv.app.http.ApiServer;
  * Точка входа серверного компонента виртуальной концертной площадки.
  * Настройки задаются переменными окружения (значения по умолчанию — в скобках):
  * VCV_DB_URL (jdbc:postgresql://localhost:5432/vcv), VCV_DB_USER (postgres),
- * VCV_DB_PASSWORD (пусто), VCV_PORT (8080),
+ * VCV_DB_PASSWORD (пусто), VCV_PORT (8090),
  * VCV_MEDIA_DIR (../unity-client/Assets/StreamingAssets) — запись и панорамы,
  * VCV_CLIENT_DIR (../unity-client/Build/WebGL) — сборка клиента Unity WebGL.
  */
@@ -32,7 +32,7 @@ public class Main {
 
     public static void main(String[] args) throws Exception {
         String url = env("VCV_DB_URL", "jdbc:postgresql://localhost:5432/vcv");
-        int port = Integer.parseInt(env("VCV_PORT", "8080"));
+        int port = Integer.parseInt(env("VCV_PORT", "8090"));
         Path media = existing(env("VCV_MEDIA_DIR", "../unity-client/Assets/StreamingAssets"));
         Path client = existing(env("VCV_CLIENT_DIR", "../unity-client/Build/WebGL"));
 
@@ -64,8 +64,9 @@ public class Main {
             }
         }));
         System.out.println(greeting() + ": http://localhost:" + server.port() + "/");
-        System.out.println("Записи и панорамы: " + (media == null ? "каталог не найден" : media.toAbsolutePath()));
-        System.out.println("Клиент WebGL: " + (client == null ? "сборка не найдена" : client.toAbsolutePath()));
+        System.out.println("Записи и панорамы: " + media + (Files.isDirectory(media) ? "" : " (каталог пока не найден)"));
+        System.out.println("Клиент WebGL: " + client + (Files.isDirectory(client) ? ""
+                : " (сборки пока нет: после VCV → Собрать WebGL она будет доступна без перезапуска сервера)"));
     }
 
     private static String env(String name, String def) {
@@ -73,8 +74,11 @@ public class Main {
         return v == null || v.isEmpty() ? def : v;
     }
 
+    /**
+     * Каталог раздачи файлов. Наличие каталога проверяется при каждом запросе, а не при запуске:
+     * сборку клиента обычно делают, когда сервер уже работает.
+     */
     private static Path existing(String p) {
-        Path path = Paths.get(p);
-        return Files.isDirectory(path) ? path.toAbsolutePath().normalize() : null;
+        return Paths.get(p).toAbsolutePath().normalize();
     }
 }

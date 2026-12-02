@@ -47,6 +47,9 @@ namespace Vcv.Client.Tests
                 AvatarLayout.Offset("Зритель " + i, out float x, out float z);
                 float r = (float)System.Math.Sqrt(x * x + z * z);
                 Assert.That(r, Is.InRange(AvatarLayout.MinRadius - 0.001f, AvatarLayout.MaxRadius + 0.001f));
+                // сосед не стоит между зрителем и сценой: угол от направления −Z не меньше 60°
+                double fromStage = System.Math.Acos(-z / r);
+                Assert.That(fromStage, Is.GreaterThanOrEqualTo(AvatarLayout.FreeSectorHalfAngle - 1e-4));
             }
         }
     }

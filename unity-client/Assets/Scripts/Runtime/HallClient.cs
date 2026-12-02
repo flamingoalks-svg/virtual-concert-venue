@@ -13,7 +13,7 @@ namespace Vcv.Client
     public class HallClient : MonoBehaviour
     {
         [Tooltip("Адрес сервера; в сборке WebGL, открытой с сервера, берётся адрес страницы")]
-        public string serverUrl = "http://localhost:8080";
+        public string serverUrl = "http://localhost:8090";
         public float pollInterval = 0.5f;
         public float syncInterval = 3f;
 

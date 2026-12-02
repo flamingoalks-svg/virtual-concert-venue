@@ -24,8 +24,28 @@ namespace Vcv.Client
         private bool prepared;
         private string url;
 
+        private void Start()
+        {
+            ClearScreen();
+        }
+
+        /// <summary>
+        /// Экран — текстура-ресурс, она хранит последний кадр прошлого показа.
+        /// До начала нового показа экран очищается, чтобы не показывать чужую позицию записи.
+        /// </summary>
+        private void ClearScreen()
+        {
+            var rt = video != null ? video.targetTexture : null;
+            if (rt == null) return;
+            var previous = RenderTexture.active;
+            RenderTexture.active = rt;
+            GL.Clear(true, true, Color.black);
+            RenderTexture.active = previous;
+        }
+
         public void Configure(string recordingUrl)
         {
+            ClearScreen();
             url = recordingUrl;
             prepared = false;
             video.source = VideoSource.Url;
@@ -51,6 +71,7 @@ namespace Vcv.Client
         {
             if (video != null) video.Stop();
             if (stageAudio != null) stageAudio.Stop();
+            ClearScreen();
             Phase = Phases.BeforeStart;
         }
 

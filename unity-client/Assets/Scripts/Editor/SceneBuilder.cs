@@ -30,6 +30,28 @@ namespace Vcv.ClientEditor
         private static readonly Vector3 StageAudioPosition = new Vector3(0f, 3f, 2f);
         private static readonly Vector3 FirstViewpoint = new Vector3(0f, 1.6f, 5f);
 
+        /// <summary>
+        /// Сборка клиента для браузера в unity-client/Build/WebGL: этот каталог сервер
+        /// раздаёт по адресу /client/ (переменная VCV_CLIENT_DIR).
+        /// </summary>
+        [MenuItem("VCV/Собрать WebGL")]
+        public static void BuildWebGl()
+        {
+            const string scene = "Assets/Scenes/Hall.unity";
+            if (!File.Exists(scene)) Build();
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { scene },
+                locationPathName = "Build/WebGL",
+                target = BuildTarget.WebGL,
+                options = BuildOptions.None,
+            };
+            var report = BuildPipeline.BuildPlayer(options);
+            var summary = report.summary;
+            Debug.Log($"Сборка WebGL: {summary.result}, ошибок {summary.totalErrors}, " +
+                      $"размер {summary.totalSize / (1024 * 1024)} МБ, время {summary.totalTime:mm\\:ss}, каталог {summary.outputPath}");
+        }
+
         [MenuItem("VCV/Собрать сцену зала")]
         public static void Build()
         {
@@ -112,17 +134,13 @@ namespace Vcv.ClientEditor
                 ti.mipmapEnabled = false;   // без mip-уровней на шве панорамы не появляется линия
                 ti.SaveAndReimport();
             }
-            var audioPath = "Assets/Resources/Audio/performance_audio.ogg";
-            if (AssetImporter.GetAtPath(audioPath) is AudioImporter ai)
-            {
-                ai.preloadAudioData = true;
-                ai.SaveAndReimport();
-            }
+            // звуковая дорожка: настройки импорта по умолчанию (предзагрузка включена) подходят для Web
         }
 
         private static void ConfigurePlayer()
         {
             PlayerSettings.runInBackground = true;
+            PlayerSettings.colorSpace = ColorSpace.Linear;   // требование пакета WebXR Export
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
             if (Directory.Exists("Assets/WebGLTemplates/WebXR2020"))
             {
