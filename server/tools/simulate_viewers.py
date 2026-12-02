@@ -1,0 +1,109 @@
+"""Нагрузочный сценарий: имитация зрителей, подключённых к серверу по HTTP.
+
+Каждый имитируемый зритель покупает и оплачивает билет, входит в зал и затем
+опрашивает состояние зала так же, как клиент Unity (два раза в секунду), раз
+в несколько секунд проверяет синхронность показа и иногда отправляет реакцию.
+Скрипт печатает распределение зрителей по экземплярам, время ответа сервера
+и расхождение позиции воспроизведения между зрителями.
+
+Запуск (нужен только Python 3, без сторонних библиотек):
+    python simulate_viewers.py --server http://localhost:8080 --viewers 120 --seconds 30
+"""
+import argparse
+import json
+import statistics
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+
+def call(base, method, path, **params):
+    data = urllib.parse.urlencode(params).encode()
+    if method == "GET":
+        req = urllib.request.Request(base + path + "?" + data.decode())
+    else:
+        req = urllib.request.Request(base + path, data=data, method="POST")
+    t0 = time.perf_counter()
+    with urllib.request.urlopen(req, timeout=10) as r:
+        body = json.loads(r.read().decode("utf-8"))
+    return body, (time.perf_counter() - t0) * 1000
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--server", default="http://localhost:8080")
+    ap.add_argument("--viewers", type=int, default=120)
+    ap.add_argument("--capacity", type=int, default=50)
+    ap.add_argument("--seconds", type=int, default=30)
+    a = ap.parse_args()
+
+    ev, _ = call(a.server, "POST", "/api/events", venueId=1, title="Нагрузочный сценарий", startsInSec=3,
+                 durationSec=180, capacity=a.capacity, priceKop=100000, recordingUrl="/media/performance.mp4")
+    print("мероприятие", ev["id"])
+    viewers = []
+    for i in range(a.viewers):
+        email = f"load{i}@example.org"
+        t, _ = call(a.server, "POST", "/api/tickets", eventId=ev["id"], email=email)
+        call(a.server, "POST", "/api/payments/confirm", code=t["code"])
+        e, _ = call(a.server, "POST", "/api/hall/enter", eventId=ev["id"], code=t["code"], email=email)
+        assert e["admitted"], e
+        viewers.append(e)
+    by_instance = {}
+    for v in viewers:
+        by_instance[v["instanceNumber"]] = by_instance.get(v["instanceNumber"], 0) + 1
+    print("распределение по экземплярам:", dict(sorted(by_instance.items())))
+    time.sleep(3)
+
+    latencies, errors, positions = [], [], []
+    seen_reactions = {}
+    stop = time.time() + a.seconds
+    lock = threading.Lock()
+
+    def run(idx, v):
+        since, k = 0, 0
+        while time.time() < stop:
+            try:
+                s, ms = call(a.server, "GET", "/api/hall/state", token=v["token"], since=since)
+                since = s["lastSeq"]
+                with lock:
+                    latencies.append(ms)
+                    seen_reactions[idx] = seen_reactions.get(idx, 0) + len(s["reactions"])
+                    # позиция, пересчитанная на общий момент времени сервера
+                    positions.append((s["serverTimeMs"], s["positionMs"]))
+                if k % 10 == 0:
+                    _, ms = call(a.server, "GET", "/api/hall/sync", token=v["token"], clientPosMs=s["positionMs"])
+                    with lock:
+                        latencies.append(ms)
+                if k % 20 == idx % 20:
+                    call(a.server, "POST", "/api/hall/reaction", token=v["token"], type="APPLAUSE")
+            except Exception as ex:  # noqa: BLE001 — нужна любая ошибка сети
+                with lock:
+                    errors.append(str(ex))
+            k += 1
+            time.sleep(0.5)
+
+    threads = [threading.Thread(target=run, args=(i, v)) for i, v in enumerate(viewers)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    drift = [abs(pos - (srv - positions[0][0]) - positions[0][1]) for srv, pos in positions]
+    lat = sorted(latencies)
+    rep, _ = call(a.server, "GET", "/api/events/" + ev["id"])
+    print(f"запросов: {len(latencies)}, ошибок: {len(errors)}")
+    print(f"время ответа, мс: медиана {statistics.median(lat):.1f}, 95-й процентиль {lat[int(len(lat) * 0.95)]:.1f},"
+          f" максимум {lat[-1]:.1f}")
+    print(f"расхождение позиции показа с расписанием, мс: максимум {max(drift):.0f}")
+    print(f"реакций получено зрителями: {sum(seen_reactions.values())}")
+    print("зрителей в зале по данным сервера:", rep["totalViewers"],
+          [(i["number"], i["viewers"]) for i in rep["instances"]])
+    for v in viewers:
+        call(a.server, "POST", "/api/hall/leave", token=v["token"])
+    rep, _ = call(a.server, "GET", "/api/events/" + ev["id"])
+    print("после выхода всех зрителей:", rep["totalViewers"])
+
+
+if __name__ == "__main__":
+    main()
