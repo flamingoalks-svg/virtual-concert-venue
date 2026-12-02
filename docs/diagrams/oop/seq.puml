@@ -27,25 +27,36 @@ activate E
 E -> A : admit(event, code, viewerId, now)
 activate A
 A -> R : findByCode(code)
-R --> A : t
-loop для каждого правила
-  A -> Rl : check(t, event, viewerId, now)
-  Rl --> A : пусто или причина отказа
+R --> A : Optional<Ticket>
+alt билет не найден
+  A --> E : NOT_FOUND
+  [<-- E : Entry(NOT_FOUND, без сеанса)
+else билет t найден
+  loop для каждого правила, пока не получена причина отказа
+    A -> Rl : check(t, event, viewerId, now)
+    Rl --> A : пусто или причина отказа
+  end
+  alt правило вернуло причину отказа
+    A --> E : причина отказа\n(WRONG_EVENT, NOT_VALID, BLOCKED…)
+    note over E, H : Билет не меняется, место в экземпляре\nне занимается, сеанс не создаётся
+    [<-- E : Entry(причина отказа, без сеанса)
+  else все правила выполнены
+    alt билет «Оплачен»
+      A -> T : redeem(viewerId, now)
+      note right of T : «Оплачен» → «Использован»,\nзапись в history
+    else билет «Использован»
+      A -> T : resumeSession()
+    end
+    A --> E : ADMITTED / READMITTED
+    E -> H : allocateSeat()
+    activate H
+    H -> I : occupy()
+    H --> E : i
+    deactivate H
+    E -> S ** : new Session(t, viewerId, i, now)
+    [<-- E : Entry(результат, s)
+  end
 end
-alt билет «Оплачен»
-  A -> T : redeem(viewerId, now)
-  note right of T : «Оплачен» → «Использован»,\nзапись в history
-else билет «Использован»
-  A -> T : resumeSession()
-end
-A --> E : ADMITTED / READMITTED
 deactivate A
-E -> H : allocateSeat()
-activate H
-H -> I : occupy()
-H --> E : i
-deactivate H
-E -> S ** : new Session(t, viewerId, i, now)
-[<-- E : Entry(результат, s)
 deactivate E
 @enduml
