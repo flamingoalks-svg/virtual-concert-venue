@@ -252,7 +252,6 @@ void main(){
   g.font = '900 italic 92px Arial'; g.fillText('ORBIT', 0, -122);
   g.font = 'bold 26px Arial'; g.fillText('S H I O S A I', 0, 140);
   g.font = 'bold 22px Arial'; g.fillText('33 ⅓', -150, 8); g.fillText('STEREO', 150, 8);
-  g.font = '30px Arial'; g.fillText('潮騒', 0, 188);
   texture(1, lc); gl.uniform1i(U.label, 1);
   gl.uniform1i(U.bay, 0);
   let bayW = 16, bayH = 10;

@@ -24,7 +24,7 @@ namespace Vcv.Client
 
         private void Awake()
         {
-            font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            font = UiFont.Get();
         }
 
         public void UpdateParticipants(ParticipantDto[] participants)

@@ -40,7 +40,7 @@ namespace Vcv.Client
 
         private void Awake()
         {
-            font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            font = UiFont.Get();
             enterButton.onClick.AddListener(() => EnterClicked?.Invoke());
             applauseButton.onClick.AddListener(() => ReactionClicked?.Invoke(ReactionTypes.Applause));
             lightstickButton.onClick.AddListener(() => ReactionClicked?.Invoke(ReactionTypes.Lightstick));

@@ -5,6 +5,8 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -31,6 +33,41 @@ public final class Database {
         runScript(c, "/db/schema.sql");
         runScript(c, "/db/seed.sql");
         c.commit();
+    }
+
+    /**
+     * Концерты для афиши сайта: если впереди нет ни одного неотменённого концерта,
+     * добавляются три учебных концерта клуба ORBIT (через 2, 7 и 14 дней, в 20:00 по Москве).
+     * Вызывается только при запуске сервера, тесты работают с пустой афишей.
+     */
+    public static int seedConcerts(Connection c) throws SQLException {
+        try (Statement st = c.createStatement();
+             ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM event WHERE NOT cancelled AND starts_at > now()")) {
+            rs.next();
+            if (rs.getInt(1) > 0) {
+                return 0;
+            }
+        }
+        String[][] concerts = {{"LUMA — Orbit", "2", "150000"}, {"FORMA — Silk", "7", "110000"},
+            {"NAMI — Tide", "14", "90000"}};
+        int added = 0;
+        for (String[] k : concerts) {
+            try (PreparedStatement ps = c.prepareStatement(
+                    "INSERT INTO event (event_id, venue_id, title, starts_at, duration_sec, recording_url,"
+                            + " instance_capacity, price_kop)"
+                            + " SELECT 'E' || (COALESCE((SELECT MAX(CAST(SUBSTRING(event_id FROM 2) AS INTEGER))"
+                            + " FROM event WHERE event_id ~ '^E[0-9]+$'), 0) + 1), MIN(venue_id), ?,"
+                            + " date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow'"
+                            + " + make_interval(days => ?, hours => 20), 180, '/media/performance.mp4', 50, ?"
+                            + " FROM venue")) {
+                ps.setString(1, k[0]);
+                ps.setInt(2, Integer.parseInt(k[1]));
+                ps.setLong(3, Long.parseLong(k[2]));
+                added += ps.executeUpdate();
+            }
+        }
+        c.commit();
+        return added;
     }
 
     /** Удаляет все таблицы проекта. Используется только тестами на отдельной тестовой базе. */

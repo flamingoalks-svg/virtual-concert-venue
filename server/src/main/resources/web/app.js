@@ -186,7 +186,6 @@ $('#search').oninput = renderList;
 
 function setUser(u) {
   user = u || null;
-  $('#who span').textContent = user ? user.name.split(' ')[0] : 'Войти';
   $('#who').ariaLabel = user ? 'Личный кабинет' : 'Войти или зарегистрироваться';
   all('.staff').forEach(b => b.hidden = !(user && user.canOrganize));
 }

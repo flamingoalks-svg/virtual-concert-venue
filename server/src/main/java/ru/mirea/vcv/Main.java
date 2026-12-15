@@ -45,6 +45,7 @@ public class Main {
         String bind = env("VCV_BIND", "127.0.0.1");
         Connection c = Database.connect(url, env("VCV_DB_USER", "postgres"), env("VCV_DB_PASSWORD", ""));
         Database.migrate(c);
+        int concerts = Database.seedConcerts(c);
         ConcertPlatform platform = new ConcertPlatform(new Store(c), Clock.systemUTC());
         // у учётных записей своё подключение: вход на сайт не ждёт операций зала
         Connection authDb = Database.connect(url, env("VCV_DB_USER", "postgres"), env("VCV_DB_PASSWORD", ""));
@@ -77,6 +78,9 @@ public class Main {
         }));
         System.out.println(greeting() + ": http://localhost:" + server.port() + "/"
                 + ("127.0.0.1".equals(bind) ? "  (доступен только на этом компьютере)" : "  (адрес " + bind + ")"));
+        if (concerts > 0) {
+            System.out.println("В афишу добавлены учебные концерты: " + concerts);
+        }
         System.out.println("Записи и панорамы: " + media + (Files.isDirectory(media) ? "" : " (каталог пока не найден)"));
         System.out.println("Клиент WebGL: " + client + (Files.isDirectory(client) ? ""
                 : " (сборки пока нет: после VCV → Собрать WebGL она будет доступна без перезапуска сервера)"));

@@ -103,6 +103,23 @@ entity "hall_session\n«Сеанс»" as hall_session {
   * started_at : TIMESTAMPTZ
     ended_at : TIMESTAMPTZ
 }
+entity "app_user\n«Учётная запись»" as app_user {
+  * user_id : BIGINT <<PK>>
+  --
+  * email : VARCHAR(254) <<UQ>>
+  * display_name : VARCHAR(100)
+  * password_hash : VARCHAR(200)
+  * role : VARCHAR(10)
+  * created_at : TIMESTAMPTZ
+}
+entity "user_session\n«Сеанс входа»" as user_session {
+  * token_hash : CHAR(64) <<PK>>
+  --
+  * user_id : BIGINT <<FK>>
+  * created_at : TIMESTAMPTZ
+  * expires_at : TIMESTAMPTZ
+}
+app_user ||--o{ user_session
 organizer ||--o{ venue
 venue ||--o{ viewpoint
 venue ||--o{ event

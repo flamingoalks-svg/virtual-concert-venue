@@ -19,29 +19,30 @@ skinparam database {
 }
 skinparam ArrowColor black
 
-rectangle "Браузер организатора" as orgb {
-  component "Кабинет организатора\n(index.html)" as orgpage
-}
-rectangle "Браузер покупателя" as buyb {
-  component "Покупка и возврат\n(buy.html)" as buypage
+rectangle "Браузер: сайт ORBIT (index.html)" as site {
+  component "Афиша, покупка и возврат,\nличный кабинет зрителя" as buypage
+  component "Кабинет организатора\n(роли ORGANIZER, OWNER)" as orgpage
 }
 rectangle "Браузер или VR-шлем зрителя" as viewer {
   component "Клиент Unity WebGL / WebXR\nHallClient, PlaybackSync,\nViewpointController, AvatarManager" as unity
 }
 rectangle "Сервер (Java 11)" as srv {
   component "HTTP API и файлы\n(ApiServer)" as api
+  component "Учётные записи и сеансы\n(AccountService)" as acc
   component "Прикладной слой\n(ConcertPlatform)" as plat
   component "Службы предметной области\n(глава 3): AdmissionService,\nRefundService, SalesService,\nHallEntrance, PlaybackSchedule" as dom
   component "Хранение\n(Store, JdbcTicketRepository)" as store
 }
-database "PostgreSQL 16\n10 таблиц" as db
+database "PostgreSQL 16\n12 таблиц" as db
 rectangle "Платёжный сервис\n(в учебной версии — заглушка)" as pay
 
-orgpage --> api : мероприятия,\nотчёт, отмена
-buypage --> api : бронь,\nвозврат
+orgpage --> api : мероприятия,\nотчёт, отмена, роли
+buypage --> api : вход, бронь,\nвозврат
 unity --> api : вход, состояние зала,\nсинхронизация, реакции,\nзапись выступления
 pay ..> api : подтверждение\nоплаты
 api --> plat
+api --> acc : cookie сеанса
+acc --> db : JDBC
 plat --> dom
 plat --> store
 dom --> store : TicketRepository

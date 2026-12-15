@@ -302,7 +302,7 @@ namespace Vcv.ClientEditor
             rt.anchoredPosition = pos;
             rt.sizeDelta = box;
             var t = go.GetComponent<Text>();
-            t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            t.font = UiFont.Get();
             t.text = text;
             t.fontSize = size;
             t.fontStyle = style;
