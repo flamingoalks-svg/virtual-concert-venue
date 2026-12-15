@@ -309,6 +309,10 @@ namespace Vcv.ClientEditor
             t.alignment = align;
             t.color = Color.white;
             t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            // шрифт с кириллицей шире встроенного: длинная строка уменьшается, а не обрезается
+            t.resizeTextForBestFit = true;
+            t.resizeTextMinSize = 12;
+            t.resizeTextMaxSize = size;
             return t;
         }
 
