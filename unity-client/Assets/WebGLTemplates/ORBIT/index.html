@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ORBIT — зал 360°</title>
+    <meta name="description" content="Клиент виртуального концертного зала ORBIT">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-28 -21 56 42'%3E%3Cg fill='none' stroke='%2379f1ff' stroke-width='2.6' transform='rotate(-16)'%3E%3Cellipse rx='20' ry='14'/%3E%3Cellipse rx='26' ry='6' transform='rotate(-17)'/%3E%3C/g%3E%3C/svg%3E">
+    <style>
+      html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #06122b; color: #f2eee2;
+        font: 15px/1.4 Manrope, "Segoe UI", Arial, sans-serif }
+      #unity-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; background: #06122b }
+      #loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 18px; background: radial-gradient(ellipse at 50% 60%, #1d2a6e 0%, #06122b 62%) }
+      #loading svg { width: 84px; color: #79f1ff; filter: drop-shadow(0 0 10px #0df7) }
+      #loading .brand { font: italic 700 30px/1 "Space Grotesk", Arial, sans-serif; letter-spacing: -.04em }
+      #loading small { text-transform: uppercase; letter-spacing: .14em; font-size: 12px; color: #c1cde3 }
+      #bar { width: 220px; height: 3px; border-radius: 3px; background: #a1bee456; overflow: hidden }
+      #bar i { display: block; height: 100%; width: 0; background: #79f1ff; box-shadow: 0 0 12px #61f5ff }
+      .xr { position: fixed; top: 22px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px }
+      .xr button { min-width: 64px; height: 44px; padding: 0 20px; border-radius: 99px; font: 600 15px/1 inherit; cursor: pointer;
+        color: #001936; background: #79f1ff; border: 1px solid transparent; box-shadow: 0 0 24px #0098ff44 }
+      .xr button:disabled { color: #f2eee2; background: #06173677; border-color: #d5ecff55; box-shadow: none; cursor: default;
+        opacity: .65 }
+      #enterar { display: none }
+    </style>
+  </head>
+  <body>
+    <canvas id="unity-canvas" tabindex="-1"></canvas>
+    <div id="loading">
+      <svg viewBox="-28 -21 56 42"><g fill="none" stroke="currentColor" stroke-width="2.6" transform="rotate(-16)">
+        <ellipse rx="20" ry="14"/><ellipse rx="26" ry="6" transform="rotate(-17)"/>
+        <path d="M-19-4Q-9-13 1-7T18-6M-17 8Q-12 3 1 9T17 6"/></g></svg>
+      <div class="brand">ORBIT</div>
+      <small>Зал загружается</small>
+      <div id="bar"><i></i></div>
+    </div>
+    <div class="xr">
+      <button id="entervr" disabled title="Нужен браузер шлема с поддержкой WebXR">VR</button>
+      <button id="enterar" disabled>AR</button>
+    </div>
+    <script>
+      var buildUrl = "Build";
+      var loaderUrl = buildUrl + "/{{{ LOADER_FILENAME }}}";
+      var config = {
+        dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
+        frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
+        codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+#if MEMORY_FILENAME
+        memoryUrl: buildUrl + "/{{{ MEMORY_FILENAME }}}",
+#endif
+#if SYMBOLS_FILENAME
+        symbolsUrl: buildUrl + "/{{{ SYMBOLS_FILENAME }}}",
+#endif
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "{{{ COMPANY_NAME }}}",
+        productName: "{{{ PRODUCT_NAME }}}",
+        productVersion: "{{{ PRODUCT_VERSION }}}",
+      };
+      var canvas = document.querySelector("#unity-canvas");
+      var loading = document.querySelector("#loading");
+      var bar = document.querySelector("#bar i");
+      var unityInstance = null;
+      {{{ WEBXR_POLYFILL_CONFIG }}}
+
+      var script = document.createElement("script");
+      script.src = loaderUrl;
+      script.onload = () => {
+        createUnityInstance(canvas, config, (progress) => {
+          bar.style.width = 100 * progress + "%";
+        }).then((instance) => {
+          unityInstance = instance;
+          loading.style.display = "none";
+        }).catch((message) => {
+          loading.querySelector("small").textContent = "Не удалось загрузить зал: " + message;
+        });
+      };
+      document.body.appendChild(script);
+
+      let enterARButton = document.getElementById('enterar');
+      let enterVRButton = document.getElementById('entervr');
+      document.addEventListener('onARSupportedCheck', function (event) {
+        enterARButton.disabled = !event.detail.supported;
+      }, false);
+      document.addEventListener('onVRSupportedCheck', function (event) {
+        enterVRButton.disabled = !event.detail.supported;
+        enterVRButton.title = event.detail.supported ? "Смотреть в шлеме VR" : "Нужен браузер шлема с поддержкой WebXR";
+      }, false);
+      enterARButton.addEventListener('click', function () { unityInstance.Module.WebXR.toggleAR(); }, false);
+      enterVRButton.addEventListener('click', function () { unityInstance.Module.WebXR.toggleVR(); }, false);
+    </script>
+  </body>
+</html>

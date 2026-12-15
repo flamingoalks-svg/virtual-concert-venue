@@ -75,15 +75,23 @@ namespace Vcv.Client
             }
         }
 
+        /// <summary>Выбранная точка обзора — бирюзовая «таблетка» с тёмной надписью, как на сайте.</summary>
         public void MarkViewpoint(long id)
         {
             foreach (var b in vpButtons)
             {
-                var tag = b.GetComponent<ViewpointTag>();
+                bool on = b.GetComponent<ViewpointTag>().id == id;
                 var colors = b.colors;
-                colors.normalColor = tag.id == id ? new Color(0.35f, 0.42f, 0.95f) : new Color(0.25f, 0.27f, 0.36f);
+                colors.normalColor = on ? OrbitStyle.Sea : new Color(1f, 1f, 1f, 0f);
+                colors.highlightedColor = on ? OrbitStyle.SeaHover : new Color(1f, 1f, 1f, 0.12f);
                 colors.selectedColor = colors.normalColor; // иначе выбранная кнопка белая и надпись не видна
                 b.colors = colors;
+                var text = b.GetComponentInChildren<Text>();
+                if (text != null)
+                {
+                    text.color = on ? OrbitStyle.Dark : OrbitStyle.Ink;
+                    text.fontStyle = on ? FontStyle.Bold : FontStyle.Normal;
+                }
             }
         }
 
@@ -96,15 +104,19 @@ namespace Vcv.Client
             var go = new GameObject("Точка " + label, typeof(RectTransform), typeof(Image), typeof(Button),
                 typeof(LayoutElement), typeof(ViewpointTag));
             go.transform.SetParent(parent, false);
-            go.GetComponent<LayoutElement>().preferredHeight = 40;
-            go.GetComponent<LayoutElement>().preferredWidth = 150;
+            go.GetComponent<LayoutElement>().preferredHeight = 44;
+            go.GetComponent<LayoutElement>().preferredWidth = 128;
             go.GetComponent<ViewpointTag>().id = id;
             var img = go.GetComponent<Image>();
+            img.sprite = OrbitStyle.Pill;
+            img.type = Image.Type.Sliced;
+            img.pixelsPerUnitMultiplier = 64f / 44f;
             img.color = Color.white;
             var btn = go.GetComponent<Button>();
             var colors = btn.colors;
-            colors.normalColor = new Color(0.25f, 0.27f, 0.36f);
-            colors.highlightedColor = new Color(0.4f, 0.45f, 0.8f);
+            colors.normalColor = new Color(1f, 1f, 1f, 0f);
+            colors.highlightedColor = new Color(1f, 1f, 1f, 0.12f);
+            colors.pressedColor = OrbitStyle.SeaHover;
             colors.selectedColor = colors.normalColor;
             btn.colors = colors;
             btn.onClick.AddListener(() => ViewpointClicked?.Invoke(id));
@@ -117,9 +129,9 @@ namespace Vcv.Client
             var text = textGo.GetComponent<Text>();
             text.text = label;
             text.font = font;
-            text.fontSize = 18;
+            text.fontSize = 16;
             text.alignment = TextAnchor.MiddleCenter;
-            text.color = Color.white;
+            text.color = OrbitStyle.Ink;
             return btn;
         }
     }

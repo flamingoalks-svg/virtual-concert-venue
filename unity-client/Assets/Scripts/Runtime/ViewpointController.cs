@@ -18,7 +18,9 @@ namespace Vcv.Client
         [Tooltip("Каталог панорам внутри Resources")]
         public string resourceFolder = "Panoramas";
         [Tooltip("Точка, на которую направляется взгляд после перехода (центр экрана сцены)")]
-        public Vector3 aimPoint = new Vector3(0f, 5.125f, 0f);
+        public Vector3 aimPoint = new Vector3(0f, 5.91f, -5.54f);
+        [Tooltip("Поворот панорам вокруг вертикали, градусы: центр панорамы зала SHIOSAI — направление на сцену (−Z)")]
+        public float panoramaRotation = 270f;
 
         public event Action<ViewpointDto> Changed;
 
@@ -54,6 +56,7 @@ namespace Vcv.Client
             if (tex != null && skybox != null)
             {
                 skybox.SetTexture("_MainTex", tex);
+                skybox.SetFloat("_Rotation", panoramaRotation);
                 RenderSettings.skybox = skybox;
                 DynamicGI.UpdateEnvironment();
             }

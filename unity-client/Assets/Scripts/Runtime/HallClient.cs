@@ -120,7 +120,7 @@ namespace Vcv.Client
             ui.ShowHall(resp.eventTitle, viewpoints.Viewpoints);
             viewpoints.Show(resp.viewpointId);
             playback.Configure(api.Absolute(resp.recordingUrl));
-            ui.SetInfo(resp.message + ". Вы — " + resp.label + ", экземпляр зала №" + resp.instanceNumber);
+            ui.SetInfo(resp.message + ". Вы — " + resp.label + ", экземпляр зала " + resp.instanceNumber);
             if (!polling) StartCoroutine(PollRoutine());
         }
 
@@ -174,7 +174,7 @@ namespace Vcv.Client
                 }
             }
             lastSeq = Math.Max(lastSeq, s.lastSeq);
-            ui.SetInfo("Экземпляр зала №" + s.instanceNumber + ": " + s.instanceViewers + " зрит. · всего на мероприятии: "
+            ui.SetInfo("Экземпляр зала " + s.instanceNumber + ": " + s.instanceViewers + " зрит. · всего на мероприятии: "
                 + s.totalViewers);
         }
 

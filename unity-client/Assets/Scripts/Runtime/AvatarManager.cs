@@ -101,8 +101,9 @@ namespace Vcv.Client
             if (avatarMaterial != null)
             {
                 r.material = avatarMaterial;
-                float hue = (AvatarLayout.Fnv1a(label) % 360) / 360f;
-                r.material.color = Color.HSVToRGB(hue, 0.45f, 0.9f);
+                // оттенки от бирюзового до сиреневого — палитра сайта ORBIT
+                float hue = 0.5f + (AvatarLayout.Fnv1a(label) % 360) / 360f * 0.28f;
+                r.material.color = Color.HSVToRGB(hue, 0.42f, 1f);
             }
             var text = new GameObject("Подпись");
             text.transform.SetParent(go.transform, false);

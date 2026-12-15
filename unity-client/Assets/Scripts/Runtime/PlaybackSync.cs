@@ -21,12 +21,21 @@ namespace Vcv.Client
         public string Phase { get; private set; } = Phases.BeforeStart;
         public double ExpectedPositionSec { get; private set; }
 
+        [Tooltip("Экран сцены: до начала показа скрыт, и видна сцена панорамы")]
+        public Renderer screen;
+
         private bool prepared;
         private string url;
 
         private void Start()
         {
             ClearScreen();
+            ShowScreen(false);
+        }
+
+        private void ShowScreen(bool on)
+        {
+            if (screen != null && screen.enabled != on) screen.enabled = on;
         }
 
         /// <summary>
@@ -72,6 +81,7 @@ namespace Vcv.Client
             if (video != null) video.Stop();
             if (stageAudio != null) stageAudio.Stop();
             ClearScreen();
+            ShowScreen(false);
             Phase = Phases.BeforeStart;
         }
 
@@ -80,6 +90,7 @@ namespace Vcv.Client
         {
             Phase = phase;
             ExpectedPositionSec = expectedSec;
+            ShowScreen(prepared && phase == Phases.Playing);
             if (!prepared) return;
             if (phase == Phases.Playing)
             {

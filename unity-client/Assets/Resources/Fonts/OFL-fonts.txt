@@ -1,0 +1,7 @@
+Шрифты интерфейса клиента — те же, что на сайте ORBIT:
+  Manrope-Regular.ttf      — Manrope (Mikhail Sharanda), SIL Open Font License 1.1
+  Oswald-Bold.ttf          — Oswald (Vernon Adams и др.), SIL Open Font License 1.1
+  SpaceGrotesk-Bold.ttf    — Space Grotesk (Florian Karsten), SIL Open Font License 1.1
+Файлы получены из подмножеств WOFF сайта (server/src/main/resources/web/art) без изменения глифов.
+Текст лицензии: https://openfontlicense.org/open-font-license-official-text/
+Недостающие знаки (№, стрелки) берутся из DejaVu Sans (см. DejaVu-LICENSE.txt).
