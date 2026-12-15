@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#061530">
+<title>ORBIT ARENA — VR-концерты в клубе Shiosai</title>
+<style>
+@font-face{font-family:Display;src:url(art/display.woff) format('woff');font-display:swap}
+@font-face{font-family:Manrope;src:url(art/manrope.woff) format('woff');font-display:swap}
+@font-face{font-family:Space;src:url(art/space.woff) format('woff');font-display:swap}
+@font-face{font-family:JP;src:url(art/jp.woff) format('woff');font-display:swap}
+</style>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs>
+<g id="waveLogo" fill="none" stroke="currentColor" stroke-width="2.6" transform="rotate(-16)">
+<ellipse rx="20" ry="14"/><ellipse rx="26" ry="6" transform="rotate(-17)"/><path d="M-19-4Q-9-13 1-7T18-6M-17 8Q-12 3 1 9T17 6"/></g>
+<g id="ticket" stroke="currentColor" stroke-width="1.7" fill="none"><path d="M2 5h20v5a2 2 0 0 0 0 4v5H2v-5a2 2 0 0 0 0-4zM15 5v3m0 2v4m0 2v3"/></g>
+<path id="skip" d="M4 5l11 7-11 7zm13 0h2v14h-2Z" fill="currentColor"/>
+</defs></svg>
+<header>
+<a href="#home" class="brand"><svg viewBox="-28 -21 56 42"><use href="#waveLogo"/></svg><span>ORBIT</span></a>
+<nav><a href="#lineup">Афиша</a><a href="#venue">Зал 360°</a><button data-panel="studio" class="staff" hidden>Организатору</button></nav>
+<div class="tools"><button id="sound" aria-label="Включить музыку" aria-pressed="false"><i></i><i></i><i></i><i></i><i></i></button><button data-panel="account" class="outline" id="who"><svg viewBox="0 0 24 24"><use href="#ticket"/></svg><span>Мои билеты</span></button><button id="menu" aria-label="Меню" aria-expanded="false"><span></span><span></span></button></div>
+</header>
+<main>
+<section id="home">
+<div id="pin">
+<div id="port"><img id="bay" alt=""><canvas id="glass" aria-label="Стеклянный граммофон с вращающейся пластинкой"></canvas><div class="mist"></div></div>
+<canvas id="dust" aria-hidden="true"></canvas>
+<div class="identity">
+<div class="label"><span>ORBIT</span> Виртуальный концертный клуб</div>
+<h1><svg viewBox="0 0 599 215" class="titleArt" role="img" aria-label="ORBIT ARENA" xmlns="http://www.w3.org/2000/svg">
+<defs>
+ <linearGradient id="sandtype" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#f6f1dc"/><stop offset=".52" stop-color="#e4e0d4"/><stop offset="1" stop-color="#b8ccdc"/></linearGradient>
+ <linearGradient id="watertype" x1=".15" x2=".95" y1="0" y2=".45"><stop stop-color="#7cfcff"/><stop offset=".6" stop-color="#8ee4ff"/><stop offset="1" stop-color="#c5a5ff"/></linearGradient>
+ <path id="letter-a" fill-rule="evenodd" d="M0 94 52 0h46l28 94H87l-4-16H48l14-23h15L70 26 34 94Z"/>
+ <path id="letter-r" fill-rule="evenodd" d="M0 0h86q30 0 30 25v8q0 23-25 26l29 35H76L44 50v-9h29q8 0 8-7t-8-7H36v67H0Z"/>
+ <path id="letter-e" d="M0 0h105L94 25H36v9h58L84 57H36v11h68L93 94H0Z"/>
+</defs>
+<g transform="translate(43 6) skewX(-11)" fill="url(#sandtype)" fill-rule="evenodd">
+ <path d="M50 0H90Q137 0 137 47T90 94H46Q0 94 0 47T50 0ZM56 28Q37 28 37 47T56 66H81Q100 66 100 47T81 28Z"/>
+ <use href="#letter-r" x="143"/>
+ <path d="M270 0h92q27 0 27 24 0 16-14 21 17 4 17 22 0 27-29 27h-93Zm36 24v11h40q7 0 7-6t-7-5Zm0 33v12h43q7 0 7-6t-7-6Z"/>
+ <path d="M399 0h38v94h-38Z M444 0h109l-12 30h-28v64h-37V30h-32Z"/>
+</g>
+<g transform="translate(22 111) skewX(-11)" fill="url(#watertype)" fill-rule="evenodd">
+ <use href="#letter-a"/>
+ <use href="#letter-r" x="130"/>
+ <use href="#letter-e" x="256"/>
+ <path d="M366 0h36l41 46V0h34v94h-34l-43-48v48h-34Z"/>
+ <use href="#letter-a" x="481" transform="scale(.89 1) translate(60 0)"/>
+</g>
+</svg>
+</h1>
+<div class="entry">
+<a href="#lineup" class="action"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10H21M8 3V7M16 3V7M7 14H11M13 14h4M7 17h4"/></svg>Смотреть афишу</a>
+<a href="#venue" class="outline"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 6h14q3 0 3 4v5q0 3-3 3h-3c-2 0-2-3-4-3s-2 3-4 3H5q-3 0-3-3v-5q0-4 3-4Z"/><circle cx="7.5" cy="12" r="1.6"/><circle cx="16.5" cy="12" r="1.6"/></svg>В зал 360°</a>
+</div>
+</div>
+<div class="base">
+<div class="track">
+<button id="play" aria-label="Слушать фрагмент">▶</button>
+<div><small>Саундтрек</small><span id="song"></span></div>
+<input type="range" min="0" max="1000" value="0" id="seek" aria-label="Позиция в треке">
+<button id="next" aria-label="Следующий трек"><svg viewBox="0 0 24 24"><use href="#skip"/></svg></button>
+</div>
+<a href="#venue" class="scroll"><i></i>Листай вниз</a>
+<a href="#venue" class="hallmark"><span>SHIOSAI</span><strong>360°</strong></a>
+</div>
+</div></section>
+<section id="venue">
+<canvas id="room" tabindex="0" aria-label="Обзор зала. Поворот мышью или стрелками"></canvas>
+<div class="roomTitle"><small>Концертный зал &nbsp; / &nbsp; 360°</small><h2>Shiosai</h2></div>
+<div class="hud"><span id="gesture">Тяни, чтобы осмотреться</span>
+<div id="views"><button>У сцены</button><button>Партер</button><button class="on">Балкон</button></div>
+<button id="center" title="Вернуть взгляд к сцене" aria-label="Вернуть взгляд к сцене">◎</button></div>
+</section>
+<section id="lineup">
+<div class="sect"><h2>Афиша</h2><label class="srch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="search" placeholder="Артист или концерт" aria-label="Артист или концерт"></label></div>
+<p class="note" id="notice"></p>
+<div id="filter"></div><div id="events"></div>
+<footer><a href="#home" class="brand"><svg viewBox="-28 -21 56 42"><use href="#waveLogo"/></svg><span>ORBIT</span></a><button data-panel="account">Личный кабинет</button><button data-panel="studio" class="staff" hidden>Кабинет организатора</button><a href="#home">Наверх</a></footer>
+</section>
+</main>
+<dialog id="panel" aria-labelledby="heading"><div class="top"><small>ORBIT &nbsp; / &nbsp; ARENA</small><button aria-label="Закрыть" id="close">×</button></div><div id="body"></div><p id="msg" role="status"></p></dialog>
+<audio id="audio" preload="none"></audio>
+<script src="api.js"></script>
+<script src="tour.js"></script>
+<script src="gramo.js"></script>
+<script src="app.js"></script>
+</body></html>

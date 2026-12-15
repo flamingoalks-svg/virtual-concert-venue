@@ -19,6 +19,7 @@ public class Ticket {
     private final Event event;
     private final String buyerId;
     private final long priceKop;
+    private final Instant reservedAt;
     private TicketState state = TicketState.RESERVED;
     private String viewerId;
     private boolean sessionActive;
@@ -26,10 +27,40 @@ public class Ticket {
     private final List<StateTransition> history = new ArrayList<>();
 
     public Ticket(String code, Event event, String buyerId, long priceKop) {
+        this(code, event, buyerId, priceKop, null);
+    }
+
+    /** Билет с отметкой времени брони: по ней снимается неоплаченная бронь. */
+    public Ticket(String code, Event event, String buyerId, long priceKop, Instant reservedAt) {
+        if (priceKop < 0) {
+            throw new IllegalArgumentException("Цена билета не может быть отрицательной");
+        }
         this.code = Objects.requireNonNull(code);
         this.event = Objects.requireNonNull(event);
         this.buyerId = Objects.requireNonNull(buyerId);
         this.priceKop = priceKop;
+        this.reservedAt = reservedAt;
+    }
+
+    /**
+     * Восстановление билета из базы данных при запуске сервера. История проверяется
+     * по таблице переходов: восстановить билет в состоянии, недостижимом по истории, нельзя.
+     */
+    public static Ticket restore(String code, Event event, String buyerId, long priceKop, Instant reservedAt,
+                                 String viewerId, List<StateTransition> history) {
+        Ticket t = new Ticket(code, event, buyerId, priceKop, reservedAt);
+        for (StateTransition tr : history) {
+            if (tr.getFrom() != t.state || !t.state.canMoveTo(tr.getTo())) {
+                throw new IllegalTicketStateException(code, t.state, tr.getTo());
+            }
+            t.history.add(tr);
+            t.state = tr.getTo();
+        }
+        if (t.state == TicketState.USED && viewerId == null) {
+            throw new IllegalArgumentException("Билет " + code + ": погашенный билет без зрителя");
+        }
+        t.viewerId = viewerId;
+        return t;
     }
 
     public String getCode() {
@@ -46,6 +77,11 @@ public class Ticket {
 
     public long getPriceKop() {
         return priceKop;
+    }
+
+    /** Время брони или null, если билет создан без него. */
+    public Instant getReservedAt() {
+        return reservedAt;
     }
 
     public TicketState getState() {
