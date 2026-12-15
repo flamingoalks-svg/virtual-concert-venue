@@ -203,6 +203,17 @@ public class ConcertPlatform {
         });
     }
 
+    /** Билеты, купленные на почту зрителя: для личного кабинета. */
+    public synchronized List<TicketView> ticketsOf(String email) {
+        requireEmail(email);
+        List<String> codes = tx(() -> store.ticketCodesOfBuyer(email));
+        List<TicketView> list = new ArrayList<>();
+        for (String code : codes) {
+            list.add(ticket(code));
+        }
+        return list;
+    }
+
     /** Заявка зрителя на возврат (операция А2). Сохраняется и удовлетворённая, и отклонённая заявка. */
     public synchronized RefundRequest requestRefund(String code, String email) {
         requireEmail(email);

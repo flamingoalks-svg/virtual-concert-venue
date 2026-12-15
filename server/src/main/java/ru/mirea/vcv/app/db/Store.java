@@ -323,6 +323,24 @@ public class Store {
         return codes;
     }
 
+    /** Коды билетов, купленных на указанную почту, — от новых к старым. */
+    public List<String> ticketCodesOfBuyer(String email) {
+        List<String> codes = new ArrayList<>();
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT t.ticket_code FROM ticket t JOIN viewer v ON v.viewer_id = t.buyer_id"
+                        + " WHERE v.email = ? ORDER BY t.reserved_at DESC, t.ticket_code")) {
+            ps.setString(1, email.trim().toLowerCase());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    codes.add(rs.getString(1));
+                }
+            }
+        } catch (SQLException e) {
+            throw new StoreException(e);
+        }
+        return codes;
+    }
+
     private List<StateTransition> transitions(String code) throws SQLException {
         List<StateTransition> list = new ArrayList<>();
         try (PreparedStatement ps = c.prepareStatement(

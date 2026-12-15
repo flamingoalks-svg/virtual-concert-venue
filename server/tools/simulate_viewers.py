@@ -6,8 +6,12 @@
 Скрипт печатает распределение зрителей по экземплярам, время ответа сервера
 и расхождение позиции воспроизведения между зрителями.
 
+Мероприятие создаёт организатор, поэтому скрипту нужен аккаунт организатора или
+владельца. Каждый зритель регистрирует свой аккаунт (load-…@example.org).
+
 Запуск (нужен только Python 3, без сторонних библиотек):
-    python simulate_viewers.py --server http://localhost:8090 --viewers 120 --seconds 30
+    python simulate_viewers.py --server http://localhost:8090 --viewers 120 --seconds 30 \
+        --organizer-email you@example.org --organizer-password ...
 """
 import argparse
 import json
@@ -18,15 +22,21 @@ import urllib.parse
 import urllib.request
 
 
-def call(base, method, path, **params):
+def call(base, method, path, session=None, **params):
+    """Запрос к API. session — словарь, в котором хранится cookie сеанса между запросами."""
     data = urllib.parse.urlencode(params).encode()
     if method == "GET":
         req = urllib.request.Request(base + path + "?" + data.decode())
     else:
         req = urllib.request.Request(base + path, data=data, method="POST")
+    if session is not None and session.get("cookie"):
+        req.add_header("Cookie", session["cookie"])
     t0 = time.perf_counter()
     with urllib.request.urlopen(req, timeout=10) as r:
         body = json.loads(r.read().decode("utf-8"))
+        cookie = r.headers.get("Set-Cookie")
+        if session is not None and cookie:
+            session["cookie"] = cookie.split(";", 1)[0]
     return body, (time.perf_counter() - t0) * 1000
 
 
@@ -36,16 +46,23 @@ def main():
     ap.add_argument("--viewers", type=int, default=120)
     ap.add_argument("--capacity", type=int, default=50)
     ap.add_argument("--seconds", type=int, default=30)
+    ap.add_argument("--organizer-email", required=True)
+    ap.add_argument("--organizer-password", required=True)
     a = ap.parse_args()
+    org = {}
+    call(a.server, "POST", "/api/auth/login", org, email=a.organizer_email, password=a.organizer_password)
+    run_id = str(int(time.time()))
 
-    ev, _ = call(a.server, "POST", "/api/events", venueId=1, title="Нагрузочный сценарий", startsInSec=3,
+    ev, _ = call(a.server, "POST", "/api/events", org, venueId=1, title="Нагрузочный сценарий", startsInSec=3,
                  durationSec=180, capacity=a.capacity, priceKop=100000, recordingUrl="/media/performance.mp4")
     print("мероприятие", ev["id"])
     viewers = []
     for i in range(a.viewers):
-        email = f"load{i}@example.org"
-        t, _ = call(a.server, "POST", "/api/tickets", eventId=ev["id"], email=email)
-        call(a.server, "POST", "/api/payments/confirm", code=t["code"])
+        email = f"load-{run_id}-{i}@example.org"
+        me = {}
+        call(a.server, "POST", "/api/auth/register", me, email=email, name=f"Зритель {i}", password="load-test-pass")
+        t, _ = call(a.server, "POST", "/api/tickets", me, eventId=ev["id"])
+        call(a.server, "POST", "/api/payments/confirm", me, code=t["code"])
         e, _ = call(a.server, "POST", "/api/hall/enter", eventId=ev["id"], code=t["code"], email=email)
         assert e["admitted"], e
         viewers.append(e)
@@ -91,7 +108,7 @@ def main():
 
     drift = [abs(pos - (srv - positions[0][0]) - positions[0][1]) for srv, pos in positions]
     lat = sorted(latencies)
-    rep, _ = call(a.server, "GET", "/api/events/" + ev["id"])
+    rep, _ = call(a.server, "GET", "/api/events/" + ev["id"], org)
     print(f"запросов: {len(latencies)}, ошибок: {len(errors)}")
     print(f"время ответа, мс: медиана {statistics.median(lat):.1f}, 95-й процентиль {lat[int(len(lat) * 0.95)]:.1f},"
           f" максимум {lat[-1]:.1f}")
@@ -101,7 +118,7 @@ def main():
           [(i["number"], i["viewers"]) for i in rep["instances"]])
     for v in viewers:
         call(a.server, "POST", "/api/hall/leave", token=v["token"])
-    rep, _ = call(a.server, "GET", "/api/events/" + ev["id"])
+    rep, _ = call(a.server, "GET", "/api/events/" + ev["id"], org)
     print("после выхода всех зрителей:", rep["totalViewers"])
 
 

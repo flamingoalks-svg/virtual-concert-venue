@@ -36,7 +36,7 @@ public final class Database {
     /** Удаляет все таблицы проекта. Используется только тестами на отдельной тестовой базе. */
     public static void dropAll(Connection c) throws SQLException {
         try (Statement st = c.createStatement()) {
-            st.execute("DROP TABLE IF EXISTS hall_session, hall_instance, refund_request, ticket_transition,"
+            st.execute("DROP TABLE IF EXISTS user_session, app_user, hall_session, hall_instance, refund_request, ticket_transition,"
                     + " ticket, viewer, event, viewpoint, venue, organizer CASCADE");
         }
         c.commit();

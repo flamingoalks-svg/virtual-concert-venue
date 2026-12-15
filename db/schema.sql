@@ -1,6 +1,6 @@
 -- Физическая модель данных виртуальной концертной площадки (PostgreSQL 16).
 -- Построена по логической модели из подраздела 2.3 отчёта: десять сущностей,
--- каждой соответствует одна таблица. Скрипт можно выполнять повторно:
+-- каждой соответствует одна таблица; ещё две таблицы хранят учётные записи сайта. Скрипт можно выполнять повторно:
 -- существующие таблицы и индексы не пересоздаются.
 
 -- Организатор: владелец площадок и мероприятий.
@@ -123,6 +123,31 @@ CREATE TABLE IF NOT EXISTS hall_session (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_session_open_ticket ON hall_session (ticket_code) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS ix_session_instance ON hall_session (instance_id) WHERE ended_at IS NULL;
 
+-- Учётная запись сайта. Роль определяет доступ: зритель покупает билеты и видит
+-- свой кабинет, организатор управляет концертами, владелец ещё и назначает организаторов.
+-- Пароль хранится только в виде хеша PBKDF2 с солью.
+CREATE TABLE IF NOT EXISTS app_user (
+    user_id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    email         VARCHAR(254) NOT NULL UNIQUE,
+    display_name  VARCHAR(100) NOT NULL,
+    password_hash VARCHAR(200) NOT NULL,
+    role          VARCHAR(10) NOT NULL CHECK (role IN ('VIEWER', 'ORGANIZER', 'OWNER')),
+    created_at    TIMESTAMPTZ NOT NULL,
+    CHECK (email = lower(email))
+);
+-- владелец у сайта один
+CREATE UNIQUE INDEX IF NOT EXISTS ux_user_single_owner ON app_user (role) WHERE role = 'OWNER';
+
+-- Сеанс входа на сайт. В базе хранится хеш SHA-256 токена, сам токен — только в cookie браузера.
+CREATE TABLE IF NOT EXISTS user_session (
+    token_hash    CHAR(64) PRIMARY KEY,
+    user_id       BIGINT NOT NULL REFERENCES app_user (user_id) ON DELETE CASCADE,
+    created_at    TIMESTAMPTZ NOT NULL,
+    expires_at    TIMESTAMPTZ NOT NULL,
+    CHECK (expires_at > created_at)
+);
+CREATE INDEX IF NOT EXISTS ix_user_session_user ON user_session (user_id);
+
 COMMENT ON TABLE organizer IS 'Организатор';
 COMMENT ON TABLE venue IS 'Площадка (шаблон виртуального зала)';
 COMMENT ON TABLE viewpoint IS 'Точка обзора (сферическая панорама)';
@@ -133,3 +158,5 @@ COMMENT ON TABLE ticket_transition IS 'Переход состояния бил�
 COMMENT ON TABLE refund_request IS 'Заявка на возврат';
 COMMENT ON TABLE hall_instance IS 'Экземпляр зала';
 COMMENT ON TABLE hall_session IS 'Сеанс зрителя в экземпляре зала';
+COMMENT ON TABLE app_user IS 'Учётная запись сайта';
+COMMENT ON TABLE user_session IS 'Сеанс входа на сайт';

@@ -33,6 +33,10 @@ import ru.mirea.vcv.app.ConcertPlatform.Participant;
 import ru.mirea.vcv.app.ConcertPlatform.Reaction;
 import ru.mirea.vcv.app.ConcertPlatform.TicketView;
 import ru.mirea.vcv.app.NotFoundException;
+import ru.mirea.vcv.app.auth.Account;
+import ru.mirea.vcv.app.auth.AccountService;
+import ru.mirea.vcv.app.auth.AuthException;
+import ru.mirea.vcv.app.auth.Role;
 import ru.mirea.vcv.app.db.Store;
 import ru.mirea.vcv.app.db.StoreException;
 import ru.mirea.vcv.app.model.EventListing;
@@ -48,22 +52,36 @@ import ru.mirea.vcv.oop.ticket.Ticket;
  * запроса или телом application/x-www-form-urlencoded. Кроме API сервер отдаёт
  * страницы организатора и покупателя, медиафайлы (запись и панорамы) с поддержкой
  * запросов диапазона и, если указан каталог, сборку клиента Unity WebGL.
+ *
+ * <p>Сайт работает с учётными записями: токен сеанса передаётся в cookie {@value #COOKIE}
+ * (HttpOnly, SameSite=Strict). Операции организатора доступны ролям ORGANIZER и OWNER,
+ * назначение ролей — только владельцу. Вход в зал по билету (клиент Unity) работает
+ * без учётной записи: зритель предъявляет код билета и почту покупателя.
  */
 public class ApiServer {
 
     private static final Logger LOG = Logger.getLogger(ApiServer.class.getName());
 
+    public static final String COOKIE = "vcv_session";
+
     private final ConcertPlatform platform;
+    private final AccountService accounts;
     private final HttpServer server;
     private final ExecutorService pool;
     private final Path mediaDir;
     private final Path clientDir;
 
-    public ApiServer(ConcertPlatform platform, int port, Path mediaDir, Path clientDir) throws IOException {
+    /**
+     * @param address адрес прослушивания. По умолчанию сервер слушает только 127.0.0.1:
+     *                сайт открывается лишь на этом компьютере
+     */
+    public ApiServer(ConcertPlatform platform, AccountService accounts, InetSocketAddress address,
+                     Path mediaDir, Path clientDir) throws IOException {
         this.platform = platform;
+        this.accounts = accounts;
         this.mediaDir = mediaDir;
         this.clientDir = clientDir;
-        this.server = HttpServer.create(new InetSocketAddress(port), 0);
+        this.server = HttpServer.create(address, 0);
         this.pool = Executors.newFixedThreadPool(16);
         server.setExecutor(pool);
         server.createContext("/api/", this::handleApi);
@@ -96,8 +114,19 @@ public class ApiServer {
             Map<String, String> p = params(ex);
             String[] path = ex.getRequestURI().getPath().substring("/api/".length()).split("/");
             String method = ex.getRequestMethod();
-            Object body = route(method, path, p);
+            String token = cookie(ex, COOKIE);
+            if ("POST".equals(method) && token != null && !sameOrigin(ex)) {
+                throw AuthException.forbidden();
+            }
+            if ("auth".equals(path[0])) {
+                send(ex, 200, auth(ex, method, path, p, token));
+                return;
+            }
+            Account user = token == null ? null : accounts.authenticate(token).orElse(null);
+            Object body = route(method, path, p, user);
             send(ex, 200, body);
+        } catch (AuthException e) {
+            send(ex, e.isForbidden() ? 403 : 401, Json.obj("error", e.getMessage()));
         } catch (NotFoundException e) {
             send(ex, 404, Json.obj("error", e.getMessage()));
         } catch (BusinessException | SaleException | IllegalArgumentException | DateTimeParseException e) {
@@ -119,7 +148,121 @@ public class ApiServer {
         }
     }
 
-    private Object route(String m, String[] path, Map<String, String> p) {
+    // ---------- учётные записи ----------
+
+    private Object auth(HttpExchange ex, String m, String[] path, Map<String, String> p, String token) {
+        String action = path.length > 1 ? path[1] : "";
+        switch (action) {
+            case "me": {
+                expect(m, "GET", path.length == 2);
+                Account a = token == null ? null : accounts.authenticate(token).orElse(null);
+                return Json.obj("user", a == null ? null : accountJson(a));
+            }
+            case "register": {
+                expect(m, "POST", path.length == 2);
+                AccountService.Login l = accounts.register(p.get("email"), p.get("name"), p.get("password"));
+                setSession(ex, l.token);
+                return Json.obj("user", accountJson(l.account));
+            }
+            case "login": {
+                expect(m, "POST", path.length == 2);
+                AccountService.Login l = accounts.login(p.get("email"), p.get("password"));
+                setSession(ex, l.token);
+                return Json.obj("user", accountJson(l.account));
+            }
+            case "logout":
+                expect(m, "POST", path.length == 2);
+                accounts.logout(token);
+                ex.getResponseHeaders().add("Set-Cookie", COOKIE + "=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
+                return Json.obj("user", null);
+            case "password": {
+                expect(m, "POST", path.length == 2);
+                Account a = signedIn(token == null ? null : accounts.authenticate(token).orElse(null));
+                accounts.changePassword(a, token, p.get("oldPassword"), p.get("newPassword"));
+                return Json.obj("changed", true);
+            }
+            case "profile": {
+                expect(m, "POST", path.length == 2);
+                Account a = signedIn(token == null ? null : accounts.authenticate(token).orElse(null));
+                return Json.obj("user", accountJson(accounts.rename(a, p.get("name"))));
+            }
+            default:
+                throw new NotFoundException("адрес /api/auth/" + action);
+        }
+    }
+
+    private static void setSession(HttpExchange ex, String token) {
+        ex.getResponseHeaders().add("Set-Cookie", COOKIE + "=" + token + "; Path=/; Max-Age="
+                + AccountService.SESSION_TTL.getSeconds() + "; HttpOnly; SameSite=Strict");
+    }
+
+    private static Account signedIn(Account user) {
+        if (user == null) {
+            throw AuthException.loginRequired();
+        }
+        return user;
+    }
+
+    private static Account organizer(Account user) {
+        if (!signedIn(user).getRole().canOrganize()) {
+            throw AuthException.forbidden();
+        }
+        return user;
+    }
+
+    /** Билет может смотреть и оплачивать его покупатель или организатор. */
+    private static void ownTicket(Account user, TicketView v) {
+        signedIn(user);
+        if (!user.getRole().canOrganize() && !user.getEmail().equalsIgnoreCase(v.buyerEmail)) {
+            throw AuthException.forbidden();
+        }
+    }
+
+    private static Map<String, Object> accountJson(Account a) {
+        return Json.obj("id", a.getId(), "email", a.getEmail(), "name", a.getName(), "role", a.getRole().name(),
+                "roleTitle", a.getRole().getTitle(), "canOrganize", a.getRole().canOrganize(),
+                "createdAt", a.getCreatedAt().toString());
+    }
+
+    private Object me(String m, String[] path, Account user) {
+        signedIn(user);
+        expect(m, "GET", path.length == 2 && "tickets".equals(path[1]));
+        List<Object> list = new ArrayList<>();
+        for (TicketView v : platform.ticketsOf(user.getEmail())) {
+            list.add(ticketJson(v));
+        }
+        return Json.obj("tickets", list);
+    }
+
+    private Object admin(String m, String[] path, Map<String, String> p, Account user) {
+        if (signedIn(user).getRole() != Role.OWNER) {
+            throw AuthException.forbidden();
+        }
+        if (path.length == 2 && "users".equals(path[1])) {
+            expect(m, "GET", true);
+            List<Object> list = new ArrayList<>();
+            for (Account a : accounts.users()) {
+                list.add(accountJson(a));
+            }
+            return Json.obj("users", list);
+        }
+        expect(m, "POST", path.length == 4 && "users".equals(path[1]) && "role".equals(path[3]));
+        Role role;
+        try {
+            role = Role.valueOf(req(p, "role"));
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException("неизвестная роль");
+        }
+        long id;
+        try {
+            id = Long.parseLong(path[2]);
+        } catch (NumberFormatException e) {
+            throw new NotFoundException("пользователь " + path[2]);
+        }
+        return Json.obj("user", accountJson(accounts.setRole(user, id, role)));
+    }
+
+    private Object route(String m, String[] path, Map<String, String> p, Account user) {
         String head = path[0];
         switch (head) {
             case "health":
@@ -127,14 +270,22 @@ public class ApiServer {
             case "time":
                 return Json.obj("serverTimeMs", platform.now().toEpochMilli());
             case "venues":
-                return venues(m, path, p);
+                return venues(m, path, p, user);
             case "events":
-                return events(m, path, p);
+                return events(m, path, p, user);
             case "tickets":
-                return tickets(m, path, p);
-            case "payments":
+                return tickets(m, path, p, user);
+            case "payments": {
                 expect(m, "POST", path.length == 2 && "confirm".equals(path[1]));
-                return ticketJson(platform.ticket(platform.confirmPayment(req(p, "code")).getCode()));
+                signedIn(user);
+                String code = req(p, "code").toUpperCase();
+                ownTicket(user, platform.ticket(code));
+                return ticketJson(platform.ticket(platform.confirmPayment(code).getCode()));
+            }
+            case "me":
+                return me(m, path, user);
+            case "admin":
+                return admin(m, path, p, user);
             case "hall":
                 return hall(m, path, p);
             default:
@@ -142,7 +293,7 @@ public class ApiServer {
         }
     }
 
-    private Object venues(String m, String[] path, Map<String, String> p) {
+    private Object venues(String m, String[] path, Map<String, String> p, Account user) {
         if (path.length == 1 && "GET".equals(m)) {
             List<Object> list = new ArrayList<>();
             for (Venue v : platform.venues()) {
@@ -151,6 +302,7 @@ public class ApiServer {
             return Json.obj("venues", list);
         }
         if (path.length == 1 && "POST".equals(m)) {
+            organizer(user);
             return venueJson(platform.createVenue(longParam(p, "organizerId"), req(p, "title"),
                     longParam(p, "templateVenueId")));
         }
@@ -158,7 +310,7 @@ public class ApiServer {
         return venueJson(platform.venue(Long.parseLong(path[1])));
     }
 
-    private Object events(String m, String[] path, Map<String, String> p) {
+    private Object events(String m, String[] path, Map<String, String> p, Account user) {
         if (path.length == 1 && "GET".equals(m)) {
             List<Object> list = new ArrayList<>();
             for (EventListing l : platform.listEvents()) {
@@ -167,6 +319,7 @@ public class ApiServer {
             return Json.obj("events", list);
         }
         if (path.length == 1 && "POST".equals(m)) {
+            organizer(user);
             Instant start = p.containsKey("startsInSec")
                     ? platform.now().plusSeconds(longParam(p, "startsInSec"))
                     : Instant.parse(req(p, "startsAt"));
@@ -179,6 +332,7 @@ public class ApiServer {
             throw new MethodNotAllowed();
         }
         String id = path[1];
+        organizer(user);
         if (path.length == 2) {
             expect(m, "GET", true);
             return reportJson(platform.report(id));
@@ -199,19 +353,26 @@ public class ApiServer {
         }
     }
 
-    private Object tickets(String m, String[] path, Map<String, String> p) {
+    private Object tickets(String m, String[] path, Map<String, String> p, Account user) {
         if (path.length == 1) {
             expect(m, "POST", true);
-            Ticket t = platform.reserve(req(p, "eventId"), req(p, "email"));
+            // билет оформляется на почту аккаунта: так он появляется в личном кабинете
+            Ticket t = platform.reserve(req(p, "eventId"), signedIn(user).getEmail());
             return ticketJson(platform.ticket(t.getCode()));
         }
-        String code = path[1];
+        signedIn(user);
+        String code = path[1].toUpperCase();
+        TicketView view = platform.ticket(code);
+        ownTicket(user, view);
         if (path.length == 2) {
             expect(m, "GET", true);
-            return ticketJson(platform.ticket(code));
+            return ticketJson(view);
         }
         expect(m, "POST", "refund".equals(path[2]));
-        RefundRequest r = platform.requestRefund(code, req(p, "email"));
+        if (!user.getEmail().equalsIgnoreCase(view.buyerEmail)) {
+            throw AuthException.forbidden();
+        }
+        RefundRequest r = platform.requestRefund(code, user.getEmail());
         return Json.obj("ticketCode", r.getTicketCode(), "approved", r.isApproved(), "percent", r.getPercent(),
                 "amountKop", r.getAmountKop(), "decision", r.getDecision());
     }
@@ -362,6 +523,12 @@ public class ApiServer {
             }
             byte[] data = in.readAllBytes();
             ex.getResponseHeaders().set("Content-Type", contentType(path));
+            ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            ex.getResponseHeaders().set("Referrer-Policy", "same-origin");
+            ex.getResponseHeaders().set("X-Frame-Options", "DENY");
+            if (path.startsWith("/art/")) {
+                ex.getResponseHeaders().set("Cache-Control", "max-age=86400");
+            }
             ex.sendResponseHeaders(200, data.length);
             try (OutputStream os = ex.getResponseBody()) {
                 os.write(data);
@@ -462,6 +629,16 @@ public class ApiServer {
             return "image/png";
         } else if (n.endsWith(".ogg")) {
             return "audio/ogg";
+        } else if (n.endsWith(".mp3")) {
+            return "audio/mpeg";
+        } else if (n.endsWith(".woff")) {
+            return "font/woff";
+        } else if (n.endsWith(".woff2")) {
+            return "font/woff2";
+        } else if (n.endsWith(".svg")) {
+            return "image/svg+xml";
+        } else if (n.endsWith(".webp")) {
+            return "image/webp";
         }
         return "application/octet-stream";
     }
@@ -485,6 +662,38 @@ public class ApiServer {
         try (OutputStream os = ex.getResponseBody()) {
             os.write(data);
         }
+    }
+
+    /** Значение cookie из заголовка запроса или null. */
+    static String cookie(HttpExchange ex, String name) {
+        List<String> headers = ex.getRequestHeaders().get("Cookie");
+        if (headers == null) {
+            return null;
+        }
+        for (String header : headers) {
+            for (String part : header.split(";")) {
+                int i = part.indexOf('=');
+                if (i > 0 && part.substring(0, i).trim().equals(name)) {
+                    String v = part.substring(i + 1).trim();
+                    return v.isEmpty() ? null : v;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Защита от подделки межсайтовых запросов: изменяющий запрос с cookie сеанса принимается,
+     * только если браузер не указал заголовок Origin или указал адрес этого же сервера.
+     */
+    static boolean sameOrigin(HttpExchange ex) {
+        String origin = ex.getRequestHeaders().getFirst("Origin");
+        String host = ex.getRequestHeaders().getFirst("Host");
+        if (origin == null || "null".equals(origin)) {
+            return origin == null;
+        }
+        int i = origin.indexOf("://");
+        return host != null && i > 0 && origin.substring(i + 3).equalsIgnoreCase(host);
     }
 
     static Map<String, String> params(HttpExchange ex) throws IOException {

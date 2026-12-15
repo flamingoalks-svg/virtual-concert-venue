@@ -36,6 +36,12 @@ public final class TestDb {
         return c;
     }
 
+    /** Ещё одно подключение к той же тестовой базе (без пересоздания таблиц). */
+    public static Connection connect() throws SQLException {
+        return Database.connect(env("VCV_TEST_DB_URL", "jdbc:postgresql://localhost:5432/vcv_test"),
+                env("VCV_TEST_DB_USER", "postgres"), env("VCV_TEST_DB_PASSWORD", ""));
+    }
+
     private static String env(String name, String def) {
         String v = System.getenv(name);
         return v == null || v.isEmpty() ? def : v;

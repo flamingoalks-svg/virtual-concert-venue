@@ -1,9 +1,12 @@
 package ru.mirea.vcv.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -21,26 +24,30 @@ import java.util.regex.Pattern;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import ru.mirea.vcv.app.auth.AccountService;
 import ru.mirea.vcv.app.db.Store;
 import ru.mirea.vcv.app.http.ApiServer;
 
 /**
- * Проверка HTTP-интерфейса так, как к нему обращаются клиент Unity и страницы организатора:
- * настоящие HTTP-запросы к серверу, запущенному на свободном порту.
+ * Проверка HTTP-интерфейса так, как к нему обращаются сайт и клиент Unity: настоящие
+ * HTTP-запросы к серверу на свободном порту. У каждого «браузера» ({@link Browser})
+ * своя cookie сеанса, как у разных людей.
  */
 public class ApiServerTest {
 
     private static final Instant T0 = Instant.parse("2026-12-10T10:00:00Z");
 
     private Connection c;
+    private Connection authDb;
     private MutableClock clock;
     private ApiServer server;
     private Path media;
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Before
-    public void setUp() throws IOException {
+    public void setUp() throws Exception {
         c = TestDb.fresh();
+        authDb = TestDb.connect();
         clock = new MutableClock(T0);
         media = Files.createTempDirectory("vcv-media");
         byte[] fake = new byte[1000];
@@ -48,7 +55,8 @@ public class ApiServerTest {
             fake[i] = (byte) i;
         }
         Files.write(media.resolve("performance.mp4"), fake);
-        server = new ApiServer(new ConcertPlatform(new Store(c), clock), 0, media, null);
+        server = new ApiServer(new ConcertPlatform(new Store(c), clock), new AccountService(authDb, clock, null),
+                new InetSocketAddress("127.0.0.1", 0), media, null);
         server.start();
     }
 
@@ -60,58 +68,165 @@ public class ApiServerTest {
         if (c != null) {
             c.close();
         }
+        if (authDb != null) {
+            authDb.close();
+        }
     }
 
     @Test
     public void viewerScenarioOverHttp() throws Exception {
-        String event = post("/api/events", 200, "venueId", "1", "title", "Концерт «Зима»", "startsInSec", "600",
+        Browser owner = new Browser();
+        assertEquals("OWNER", field(owner.post("/api/auth/register", 200, "email", "owner@example.org",
+                "name", "Владелец", "password", "secret-owner-1"), "role"));
+        String event = owner.post("/api/events", 200, "venueId", "1", "title", "Концерт «Зима»", "startsInSec", "600",
                 "durationSec", "180", "capacity", "50", "priceKop", "150000", "recordingUrl", "/media/performance.mp4");
         String eventId = field(event, "id");
         assertEquals("E1", eventId);
 
-        String reserved = post("/api/tickets", 200, "eventId", eventId, "email", "anna@example.org");
+        Browser anna = new Browser();
+        assertEquals("VIEWER", field(anna.post("/api/auth/register", 200, "email", "Anna@Example.org",
+                "name", "Анна", "password", "anna-pass-1"), "role"));
+        // почта в запросе не нужна: билет оформляется на почту аккаунта
+        String reserved = anna.post("/api/tickets", 200, "eventId", eventId);
         String code = field(reserved, "code");
         assertEquals("RESERVED", field(reserved, "state"));
-        assertEquals("PAID", field(post("/api/payments/confirm", 200, "code", code), "state"));
+        assertEquals("anna@example.org", field(reserved, "buyerEmail"));
+        assertEquals("PAID", field(anna.post("/api/payments/confirm", 200, "code", code), "state"));
+        assertTrue(anna.get("/api/me/tickets", 200).contains(code));
 
-        String enter = post("/api/hall/enter", 200, "eventId", eventId, "code", code.toLowerCase(),
+        // вход в зал из клиента Unity — без аккаунта, по коду билета и почте
+        Browser unity = new Browser();
+        String enter = unity.post("/api/hall/enter", 200, "eventId", eventId, "code", code.toLowerCase(),
                 "email", "anna@example.org");
         assertEquals("ADMITTED", field(enter, "result"));
         assertTrue(enter.contains("\"viewpoints\":[{\"id\":1,\"title\":\"У сцены\""));
         String token = field(enter, "token");
 
-        post("/api/hall/reaction", 200, "token", token, "type", "LIGHTSTICK");
+        unity.post("/api/hall/reaction", 200, "token", token, "type", "LIGHTSTICK");
         clock.advance(Duration.ofSeconds(605));
-        String state = get("/api/hall/state?token=" + token + "&since=0", 200);
+        String state = unity.get("/api/hall/state?token=" + token + "&since=0", 200);
         assertEquals("PLAYING", field(state, "phase"));
         assertEquals("5000", number(state, "positionMs"));
         assertTrue(state.contains("\"type\":\"LIGHTSTICK\""));
-        assertTrue(get("/api/hall/sync?token=" + token + "&clientPosMs=1000", 200).contains("\"seek\":true,\"targetMs\":5000"));
-        assertTrue(get("/api/hall/sync?token=" + token + "&clientPosMs=4500", 200).contains("\"seek\":false"));
+        assertTrue(unity.get("/api/hall/sync?token=" + token + "&clientPosMs=1000", 200)
+                .contains("\"seek\":true,\"targetMs\":5000"));
+        assertTrue(unity.get("/api/hall/sync?token=" + token + "&clientPosMs=4500", 200).contains("\"seek\":false"));
 
-        post("/api/hall/leave", 200, "token", token);
-        assertTrue(get("/api/hall/state?token=" + token, 200).contains("\"open\":false"));
-        String report = get("/api/events/" + eventId, 200);
+        unity.post("/api/hall/leave", 200, "token", token);
+        assertTrue(unity.get("/api/hall/state?token=" + token, 200).contains("\"open\":false"));
+        String report = owner.get("/api/events/" + eventId, 200);
         assertTrue(report.contains("\"USED\":1"));
         assertTrue(report.contains("\"totalViewers\":0"));
     }
 
     @Test
+    public void organizerOperationsNeedTheRightRole() throws Exception {
+        Browser guest = new Browser();
+        assertTrue(guest.post("/api/events", 401, "venueId", "1", "title", "X", "startsInSec", "60",
+                "durationSec", "60", "capacity", "50", "priceKop", "100", "recordingUrl", "/m.mp4").contains("войдите"));
+        Browser owner = new Browser();
+        owner.post("/api/auth/register", 200, "email", "owner@example.org", "name", "Владелец", "password", "owner-pass-1");
+        owner.post("/api/events", 200, "venueId", "1", "title", "X", "startsInSec", "600",
+                "durationSec", "60", "capacity", "50", "priceKop", "100", "recordingUrl", "/m.mp4");
+
+        Browser boris = new Browser();
+        String reg = boris.post("/api/auth/register", 200, "email", "boris@example.org", "name", "Борис",
+                "password", "boris-pass-1");
+        String borisId = number(reg, "id");
+        // зритель не видит отчёт, не создаёт концерты, не отменяет их и не видит список пользователей
+        assertTrue(boris.get("/api/events/E1", 403).contains("недостаточно прав"));
+        boris.post("/api/events", 403, "venueId", "1", "title", "Y", "startsInSec", "600",
+                "durationSec", "60", "capacity", "50", "priceKop", "100", "recordingUrl", "/m.mp4");
+        boris.post("/api/events/E1/cancel", 403);
+        boris.post("/api/venues", 403, "organizerId", "1", "title", "Зал", "templateVenueId", "1");
+        boris.get("/api/admin/users", 403);
+        boris.post("/api/admin/users/" + borisId + "/role", 403, "role", "ORGANIZER");
+
+        // владелец назначает Бориса организатором — права появляются сразу
+        assertTrue(owner.get("/api/admin/users", 200).contains("boris@example.org"));
+        assertEquals("ORGANIZER", field(owner.post("/api/admin/users/" + borisId + "/role", 200,
+                "role", "ORGANIZER"), "role"));
+        assertTrue(boris.get("/api/events/E1", 200).contains("\"ticketsByState\""));
+        // второго владельца быть не может
+        assertTrue(owner.post("/api/admin/users/" + borisId + "/role", 400, "role", "OWNER").contains("один"));
+    }
+
+    @Test
+    public void accountsSessionsAndForeignTickets() throws Exception {
+        Browser owner = new Browser();
+        owner.post("/api/auth/register", 200, "email", "owner@example.org", "name", "Владелец", "password", "owner-pass-1");
+        owner.post("/api/events", 200, "venueId", "1", "title", "X", "startsInSec", "600",
+                "durationSec", "60", "capacity", "50", "priceKop", "100", "recordingUrl", "/m.mp4");
+
+        Browser anna = new Browser();
+        anna.post("/api/auth/register", 200, "email", "anna@example.org", "name", "Анна", "password", "anna-pass-1");
+        String code = field(anna.post("/api/tickets", 200, "eventId", "E1"), "code");
+        anna.post("/api/auth/register", 400, "email", "anna@example.org", "name", "Анна", "password", "anna-pass-1");
+        anna.post("/api/auth/register", 400, "email", "short@example.org", "name", "К", "password", "1234567");
+
+        // чужой билет нельзя посмотреть, оплатить или вернуть
+        Browser boris = new Browser();
+        boris.post("/api/auth/register", 200, "email", "boris@example.org", "name", "Борис", "password", "boris-pass-1");
+        boris.get("/api/tickets/" + code, 403);
+        boris.post("/api/payments/confirm", 403, "code", code);
+        assertFalse(boris.get("/api/me/tickets", 200).contains(code));
+        new Browser().get("/api/tickets/" + code, 401);
+
+        // выход закрывает сеанс; повторный вход по паролю
+        assertTrue(anna.get("/api/auth/me", 200).contains("anna@example.org"));
+        anna.post("/api/auth/logout", 200);
+        assertTrue(anna.get("/api/auth/me", 200).contains("\"user\":null"));
+        anna.get("/api/me/tickets", 401);
+        assertTrue(anna.post("/api/auth/login", 400, "email", "anna@example.org", "password", "wrong-pass")
+                .contains("неверная почта или пароль"));
+        anna.post("/api/auth/login", 200, "email", "ANNA@example.org", "password", "anna-pass-1");
+        assertTrue(anna.get("/api/me/tickets", 200).contains(code));
+
+        // смена пароля: старый перестаёт подходить
+        anna.post("/api/auth/password", 400, "oldPassword", "not-it", "newPassword", "anna-pass-2");
+        anna.post("/api/auth/password", 200, "oldPassword", "anna-pass-1", "newPassword", "anna-pass-2");
+        new Browser().post("/api/auth/login", 400, "email", "anna@example.org", "password", "anna-pass-1");
+        new Browser().post("/api/auth/login", 200, "email", "anna@example.org", "password", "anna-pass-2");
+
+        // после пяти неудачных попыток вход по этой почте на минуту закрыт
+        Browser bad = new Browser();
+        for (int i = 0; i < 5; i++) {
+            bad.post("/api/auth/login", 400, "email", "boris@example.org", "password", "guess-" + i);
+        }
+        assertTrue(bad.post("/api/auth/login", 400, "email", "boris@example.org", "password", "boris-pass-1")
+                .contains("подождите"));
+        clock.advance(Duration.ofSeconds(61));
+        bad.post("/api/auth/login", 200, "email", "boris@example.org", "password", "boris-pass-1");
+
+        // запрос с чужого сайта с cookie сеанса отклоняется
+        assertEquals(403, anna.send(HttpRequest.newBuilder(uri("/api/tickets"))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Origin", "http://evil.example")
+                .POST(HttpRequest.BodyPublishers.ofString("eventId=E1"))).statusCode());
+
+        // сеанс истекает через 30 дней
+        clock.advance(AccountService.SESSION_TTL.plusSeconds(1));
+        assertTrue(owner.get("/api/auth/me", 200).contains("\"user\":null"));
+    }
+
+    @Test
     public void errorsAreReportedWithStatusCodes() throws Exception {
-        assertTrue(get("/api/tickets/T-NOPE", 404).contains("не найдено"));
-        assertTrue(post("/api/tickets", 400, "eventId", "E1").contains("не указан параметр email"));
-        assertTrue(post("/api/events", 400, "venueId", "1", "title", "X", "startsInSec", "60", "durationSec",
+        Browser owner = new Browser();
+        owner.post("/api/auth/register", 200, "email", "owner@example.org", "name", "Владелец", "password", "owner-pass-1");
+        assertTrue(owner.get("/api/tickets/T-NOPE", 404).contains("не найдено"));
+        assertTrue(owner.post("/api/tickets", 400).contains("не указан параметр eventId"));
+        assertTrue(owner.post("/api/events", 400, "venueId", "1", "title", "X", "startsInSec", "60", "durationSec",
                 "-5", "capacity", "50", "priceKop", "100", "recordingUrl", "/m.mp4").contains("отрицательной"));
-        assertTrue(post("/api/events", 400, "venueId", "один", "title", "X", "startsInSec", "60",
+        assertTrue(owner.post("/api/events", 400, "venueId", "один", "title", "X", "startsInSec", "60",
                 "durationSec", "60", "capacity", "50", "priceKop", "100", "recordingUrl", "/m.mp4").contains("целым числом"));
-        assertTrue(get("/api/nothing", 404).contains("не найдено"));
+        assertTrue(owner.get("/api/nothing", 404).contains("не найдено"));
         assertEquals(405, http.send(HttpRequest.newBuilder(uri("/api/hall/enter")).GET().build(),
                 HttpResponse.BodyHandlers.ofString()).statusCode());
-        assertTrue(post("/api/hall/enter", 404, "eventId", "E1", "code", "T-NOPE", "email", "a@example.org")
+        assertTrue(owner.post("/api/hall/enter", 404, "eventId", "E1", "code", "T-NOPE", "email", "a@example.org")
                 .contains("мероприятие E1"));
-        post("/api/events", 200, "venueId", "1", "title", "X", "startsInSec", "60",
+        owner.post("/api/events", 200, "venueId", "1", "title", "X", "startsInSec", "60",
                 "durationSec", "60", "capacity", "50", "priceKop", "100", "recordingUrl", "/m.mp4");
-        String refused = post("/api/hall/enter", 200, "eventId", "E1", "code", "T-NOPE", "email", "a@example.org");
+        String refused = owner.post("/api/hall/enter", 200, "eventId", "E1", "code", "T-NOPE", "email", "a@example.org");
         assertTrue(refused, refused.contains("\"admitted\":false"));
     }
 
@@ -131,35 +246,55 @@ public class ApiServerTest {
                 .header("Range", "bytes=5000-").build(), HttpResponse.BodyHandlers.discarding()).statusCode());
         assertEquals(404, http.send(HttpRequest.newBuilder(uri("/media/..%2F..%2Fetc%2Fpasswd")).build(),
                 HttpResponse.BodyHandlers.discarding()).statusCode());
-        assertEquals(200, http.send(HttpRequest.newBuilder(uri("/")).build(),
-                HttpResponse.BodyHandlers.discarding()).statusCode());
+        HttpResponse<String> home = http.send(HttpRequest.newBuilder(uri("/")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, home.statusCode());
+        assertTrue(home.body().contains("ORBIT"));
+        assertEquals("nosniff", home.headers().firstValue("X-Content-Type-Options").orElse(""));
     }
 
     private URI uri(String path) {
         return URI.create("http://localhost:" + server.port() + path);
     }
 
-    private String get(String path, int expected) throws IOException, InterruptedException {
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(uri(path)).GET().build(),
-                HttpResponse.BodyHandlers.ofString());
-        assertEquals(r.body(), expected, r.statusCode());
-        return r.body();
-    }
+    /** Браузер одного человека: хранит cookie сеанса между запросами. */
+    private final class Browser {
+        private String cookie;
 
-    private String post(String path, int expected, String... kv) throws IOException, InterruptedException {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < kv.length; i += 2) {
-            if (sb.length() > 0) {
-                sb.append('&');
+        HttpResponse<String> send(HttpRequest.Builder b) throws IOException, InterruptedException {
+            if (cookie != null) {
+                b.header("Cookie", cookie);
             }
-            sb.append(URLEncoder.encode(kv[i], StandardCharsets.UTF_8)).append('=')
-                    .append(URLEncoder.encode(kv[i + 1], StandardCharsets.UTF_8));
+            HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+            r.headers().firstValue("Set-Cookie").ifPresent(h -> {
+                String pair = h.split(";", 2)[0];
+                cookie = pair.endsWith("=") ? null : pair;
+            });
+            return r;
         }
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(uri(path))
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .POST(HttpRequest.BodyPublishers.ofString(sb.toString())).build(), HttpResponse.BodyHandlers.ofString());
-        assertEquals(r.body(), expected, r.statusCode());
-        return r.body();
+
+        String get(String path, int expected) throws IOException, InterruptedException {
+            HttpResponse<String> r = send(HttpRequest.newBuilder(uri(path)).GET());
+            assertEquals(r.body(), expected, r.statusCode());
+            return r.body();
+        }
+
+        String post(String path, int expected, String... kv) throws IOException, InterruptedException {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < kv.length; i += 2) {
+                if (sb.length() > 0) {
+                    sb.append('&');
+                }
+                sb.append(URLEncoder.encode(kv[i], StandardCharsets.UTF_8)).append('=')
+                        .append(URLEncoder.encode(kv[i + 1], StandardCharsets.UTF_8));
+            }
+            HttpResponse<String> r = send(HttpRequest.newBuilder(uri(path))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(sb.toString())));
+            assertEquals(r.body(), expected, r.statusCode());
+            assertNotNull(r.body());
+            return r.body();
+        }
     }
 
     private static String field(String json, String name) {

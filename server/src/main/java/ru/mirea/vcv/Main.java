@@ -1,5 +1,6 @@
 package ru.mirea.vcv;
 
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -10,6 +11,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 import ru.mirea.vcv.app.ConcertPlatform;
+import ru.mirea.vcv.app.auth.AccountService;
 import ru.mirea.vcv.app.db.Database;
 import ru.mirea.vcv.app.db.Store;
 import ru.mirea.vcv.app.http.ApiServer;
@@ -20,7 +22,11 @@ import ru.mirea.vcv.app.http.ApiServer;
  * VCV_DB_URL (jdbc:postgresql://localhost:5432/vcv), VCV_DB_USER (postgres),
  * VCV_DB_PASSWORD (пусто), VCV_PORT (8090),
  * VCV_MEDIA_DIR (../unity-client/Assets/StreamingAssets) — запись и панорамы,
- * VCV_CLIENT_DIR (../unity-client/Build/WebGL) — сборка клиента Unity WebGL.
+ * VCV_CLIENT_DIR (../unity-client/Build/WebGL) — сборка клиента Unity WebGL,
+ * VCV_BIND (127.0.0.1) — адрес прослушивания: по умолчанию сайт открывается только
+ * на этом компьютере; 0.0.0.0 откроет его для других устройств сети,
+ * VCV_OWNER_EMAIL (пусто) — почта, которая может стать владельцем сайта; если пусто,
+ * владельцем становится первый зарегистрированный пользователь.
  */
 public class Main {
 
@@ -36,16 +42,21 @@ public class Main {
         Path media = existing(env("VCV_MEDIA_DIR", "../unity-client/Assets/StreamingAssets"));
         Path client = existing(env("VCV_CLIENT_DIR", "../unity-client/Build/WebGL"));
 
+        String bind = env("VCV_BIND", "127.0.0.1");
         Connection c = Database.connect(url, env("VCV_DB_USER", "postgres"), env("VCV_DB_PASSWORD", ""));
         Database.migrate(c);
         ConcertPlatform platform = new ConcertPlatform(new Store(c), Clock.systemUTC());
-        ApiServer server = new ApiServer(platform, port, media, client);
+        // у учётных записей своё подключение: вход на сайт не ждёт операций зала
+        Connection authDb = Database.connect(url, env("VCV_DB_USER", "postgres"), env("VCV_DB_PASSWORD", ""));
+        AccountService accounts = new AccountService(authDb, Clock.systemUTC(), System.getenv("VCV_OWNER_EMAIL"));
+        ApiServer server = new ApiServer(platform, accounts, new InetSocketAddress(bind, port), media, client);
         server.start();
 
         ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
         timer.scheduleAtFixedRate(() -> {
             try {
                 ConcertPlatform.HousekeepingResult r = platform.housekeeping();
+                accounts.purgeExpired();
                 if (r.expiredReservations + r.droppedSessions > 0) {
                     LOG.info("Снято броней: " + r.expiredReservations + ", закрыто сеансов: " + r.droppedSessions);
                 }
@@ -59,11 +70,13 @@ public class Main {
             server.stop();
             try {
                 c.close();
+                authDb.close();
             } catch (Exception ignored) {
                 // процесс завершается
             }
         }));
-        System.out.println(greeting() + ": http://localhost:" + server.port() + "/");
+        System.out.println(greeting() + ": http://localhost:" + server.port() + "/"
+                + ("127.0.0.1".equals(bind) ? "  (доступен только на этом компьютере)" : "  (адрес " + bind + ")"));
         System.out.println("Записи и панорамы: " + media + (Files.isDirectory(media) ? "" : " (каталог пока не найден)"));
         System.out.println("Клиент WebGL: " + client + (Files.isDirectory(client) ? ""
                 : " (сборки пока нет: после VCV → Собрать WebGL она будет доступна без перезапуска сервера)"));
