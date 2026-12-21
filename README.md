@@ -34,12 +34,20 @@
 | Unity | 6.3 LTS | клиент (см. `unity-client/README.md`) |
 | Браузер с WebXR, шлем Meta Quest | — | только для проверки режима VR |
 
-## Как запустить (проектный этап)
+## Как запустить итоговую версию
+
+Изменения из локального коммита `39d2a7d` перенесены в [коммит 28b6b16](https://github.com/flamingoalks-svg/virtual-concert-venue/commit/28b6b16035aadd7c9f2e0d286f9e2b38c76b6c62).
+Для запуска используйте актуальную ветку `main`. В ней также подключены три учебные дорожки ORBIT из Git LFS.
+
+Для тестов создайте отдельную базу `vcv_test`. Перед каждой проверкой с PostgreSQL
+тесты удаляют и заново создают таблицы проекта в этой базе. Используйте разные базы
+для тестирования и для работы приложения.
 
 ```bash
 git lfs install
-git clone <ссылка на репозиторий>
+git clone https://github.com/flamingoalks-svg/virtual-concert-venue.git
 cd virtual-concert-venue
+git lfs pull
 
 # 1. База данных: рабочая и отдельная тестовая
 createdb -U postgres vcv
@@ -62,6 +70,7 @@ java -jar target/virtual-concert-server-0.1.0-jar-with-dependencies.jar
 | `VCV_DB_URL` | `jdbc:postgresql://localhost:5432/vcv` |
 | `VCV_DB_USER`, `VCV_DB_PASSWORD` | `postgres`, пусто |
 | `VCV_TEST_DB_URL` (для `mvn test`) | `jdbc:postgresql://localhost:5432/vcv_test` |
+| `VCV_TEST_DB_USER`, `VCV_TEST_DB_PASSWORD` | `postgres`, пусто. Задайте перед запуском Maven, если тестовая БД требует пароль |
 | `VCV_PORT` | `8090` (порт 8080 часто занят другими программами) |
 | `VCV_MEDIA_DIR` | `../unity-client/Assets/StreamingAssets` (запись выступления) |
 | `VCV_CLIENT_DIR` | `../unity-client/Build/WebGL` (сборка клиента) |
@@ -116,7 +125,10 @@ java -jar target/virtual-concert-server-0.1.0-jar-with-dependencies.jar
 4. **Организатор** в отчёте концерта видит билеты по состояниям, заполненность экземпляров зала
    и журнал возвратов; «Отменить концерт» аннулирует билеты с полным возвратом и закрывает сеансы.
 
-Нагрузочный сценарий (120 имитируемых зрителей, нужен только Python 3):
+Нагрузочный сценарий для 120 имитируемых зрителей запускается из корня репозитория
+в отдельном терминале. Нужны Python 3, работающий сервер и учебная учётная запись организатора.
+Сценарий создаёт пользователей и билеты. Он измеряет согласованность ответов сервера
+и отклонение от расписания. Сравнение кадров на двух устройствах выполняется отдельно.
 
 ```bash
 python server/tools/simulate_viewers.py --server http://localhost:8090 --viewers 120 --seconds 30 \

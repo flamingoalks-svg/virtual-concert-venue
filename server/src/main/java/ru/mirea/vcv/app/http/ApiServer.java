@@ -398,7 +398,7 @@ public class ApiServer {
         String safeId = eventId.replaceAll("[^A-Za-z0-9]", "");
         String file = safeId + "-" + kind + "-" + String.format("%02x%02x%02x%02x", rnd[0], rnd[1], rnd[2], rnd[3]) + "." + ext;
         Path target = dir.resolve(file);
-        Path tmp = dir.resolve(file + ".part");
+        Path tmp = Files.createTempFile(dir, "upload-", ".part");
         long total = 0;
         try (InputStream in = ex.getRequestBody(); OutputStream out = Files.newOutputStream(tmp)) {
             byte[] buf = new byte[64 * 1024];
@@ -410,7 +410,7 @@ public class ApiServer {
                 }
                 out.write(buf, 0, n);
             }
-        } catch (BusinessException e) {
+        } catch (IOException | BusinessException e) {
             Files.deleteIfExists(tmp);
             throw e;
         }
@@ -418,7 +418,11 @@ public class ApiServer {
             Files.deleteIfExists(tmp);
             throw new BusinessException("файл пустой");
         }
-        Files.move(tmp, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        try {
+            Files.move(tmp, target);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
         String oldVideo = null, oldAudio = null;
         for (EventListing e : platform.listEvents()) {
             if (e.getEvent().getId().equals(eventId)) {
@@ -447,7 +451,14 @@ public class ApiServer {
             return;
         }
         try {
-            Files.deleteIfExists(mediaDir.resolve("uploads").resolve(url.substring("/media/uploads/".length())));
+            // Удаляем только файл этого концерта, имя которого сформировал сервер.
+            String name = url.substring("/media/uploads/".length());
+            String eventId = now.getEvent().getId().replaceAll("[^A-Za-z0-9]", "");
+            if (!name.matches(java.util.regex.Pattern.quote(eventId)
+                    + "-(video|audio)-[0-9a-f]{8}[.](mp4|webm|mp3|ogg|wav|m4a)")) {
+                return;
+            }
+            Files.deleteIfExists(mediaDir.resolve("uploads").resolve(name));
         } catch (IOException e) {
             LOG.warning("Не удалось удалить заменённый файл " + url + ": " + e.getMessage());
         }

@@ -29,7 +29,7 @@ import urllib.request
 
 def call(base, method, path, session=None, **params):
     """Запрос к API. session — словарь, в котором хранится cookie сеанса между запросами.
-    Возвращает тело ответа, время ответа в мс и момент середины запроса по часам скрипта (мс)."""
+    Возвращает тело ответа, время ответа в мс и момент получения ответа по часам скрипта (мс)."""
     data = urllib.parse.urlencode(params).encode()
     if method == "GET":
         req = urllib.request.Request(base + path + "?" + data.decode())
@@ -38,15 +38,13 @@ def call(base, method, path, session=None, **params):
     if session is not None and session.get("cookie"):
         req.add_header("Cookie", session["cookie"])
     t0 = time.perf_counter()
-    w0 = time.time()
     with urllib.request.urlopen(req, timeout=10) as r:
         body = json.loads(r.read().decode("utf-8"))
         cookie = r.headers.get("Set-Cookie")
         if session is not None and cookie:
             session["cookie"] = cookie.split(";", 1)[0]
     w1 = time.time()
-    call.last_mid_ms = (w0 + w1) / 2 * 1000
-    return body, (time.perf_counter() - t0) * 1000
+    return body, (time.perf_counter() - t0) * 1000, w1 * 1000
 
 
 def main():
@@ -62,7 +60,7 @@ def main():
     call(a.server, "POST", "/api/auth/login", org, email=a.organizer_email, password=a.organizer_password)
     run_id = str(int(time.time()))
 
-    ev, _ = call(a.server, "POST", "/api/events", org, venueId=1, title="Нагрузочный сценарий", startsInSec=3,
+    ev, _, _ = call(a.server, "POST", "/api/events", org, venueId=1, title="Нагрузочный сценарий", startsInSec=3,
                  durationSec=180, capacity=a.capacity, priceKop=100000, recordingUrl="/media/performance.mp4",
                  audioUrl="/media/performance_audio.mp3")
     start_ms, dur_ms = ev["startMs"], ev["durationSec"] * 1000
@@ -72,9 +70,9 @@ def main():
         email = f"load-{run_id}-{i}@example.org"
         me = {}
         call(a.server, "POST", "/api/auth/register", me, email=email, name=f"Зритель {i}", password="load-test-pass")
-        t, _ = call(a.server, "POST", "/api/tickets", me, eventId=ev["id"])
+        t, _, _ = call(a.server, "POST", "/api/tickets", me, eventId=ev["id"])
         call(a.server, "POST", "/api/payments/confirm", me, code=t["code"])
-        e, _ = call(a.server, "POST", "/api/hall/enter", eventId=ev["id"], code=t["code"], email=email)
+        e, _, _ = call(a.server, "POST", "/api/hall/enter", eventId=ev["id"], code=t["code"], email=email)
         assert e["admitted"], e
         viewers.append(e)
     by_instance = {}
@@ -92,15 +90,15 @@ def main():
         since, k = 0, 0
         while time.time() < stop:
             try:
-                s, ms = call(a.server, "GET", "/api/hall/state", token=v["token"], since=since)
+                s, ms, received_ms = call(a.server, "GET", "/api/hall/state", token=v["token"], since=since)
                 since = s["lastSeq"]
                 with lock:
                     latencies.append(ms)
                     seen_reactions[idx] = seen_reactions.get(idx, 0) + len(s["reactions"])
                     # позиция показа, время сервера и момент получения ответа по часам скрипта
-                    positions.append((s["serverTimeMs"], s["positionMs"], call.last_mid_ms))
+                    positions.append((s["serverTimeMs"], s["positionMs"], received_ms))
                 if k % 10 == 0:
-                    _, ms = call(a.server, "GET", "/api/hall/sync", token=v["token"], clientPosMs=s["positionMs"])
+                    _, ms, _ = call(a.server, "GET", "/api/hall/sync", token=v["token"], clientPosMs=s["positionMs"])
                     with lock:
                         latencies.append(ms)
                 if k % 20 == idx % 20:
@@ -117,18 +115,23 @@ def main():
     for t in threads:
         t.join()
 
+    if not positions:
+        for v in viewers:
+            call(a.server, "POST", "/api/hall/leave", token=v["token"])
+        raise SystemExit("Нет ответов с позицией показа. " + (errors[0] if errors else "Проверьте параметры запуска."))
+
     def expected(t_ms):
         return min(max(t_ms - start_ms, 0), dur_ms)
 
     # 1) точность относительно расписания: ожидаемая позиция по известному времени начала
     by_schedule = [abs(pos - expected(srv)) for srv, pos, _ in positions]
     # 2) насколько позиция устарела к моменту получения ответа зрителем
-    at_viewer = sorted(abs(pos - expected(mid)) for _, pos, mid in positions)
+    at_viewer = sorted(abs(pos - expected(received_ms)) for _, pos, received_ms in positions)
     # 3) прежний показатель: согласованность ответов между собой относительно первого ответа
     first_srv, first_pos, _ = positions[0]
     consistency = [abs(pos - (srv - first_srv) - first_pos) for srv, pos, _ in positions]
     lat = sorted(latencies)
-    rep, _ = call(a.server, "GET", "/api/events/" + ev["id"], org)
+    rep, _, _ = call(a.server, "GET", "/api/events/" + ev["id"], org)
     print(f"запросов: {len(latencies)}, ошибок: {len(errors)}")
     print(f"время ответа, мс: медиана {statistics.median(lat):.1f}, 95-й процентиль {lat[int(len(lat) * 0.95)]:.1f},"
           f" максимум {lat[-1]:.1f}")
@@ -142,7 +145,7 @@ def main():
           [(i["number"], i["viewers"]) for i in rep["instances"]])
     for v in viewers:
         call(a.server, "POST", "/api/hall/leave", token=v["token"])
-    rep, _ = call(a.server, "GET", "/api/events/" + ev["id"], org)
+    rep, _, _ = call(a.server, "GET", "/api/events/" + ev["id"], org)
     print("после выхода всех зрителей:", rep["totalViewers"])
 
 
