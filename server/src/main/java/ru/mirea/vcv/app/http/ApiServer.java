@@ -111,13 +111,19 @@ public class ApiServer {
                 send(ex, 204, null);
                 return;
             }
-            Map<String, String> p = params(ex);
             String[] path = ex.getRequestURI().getPath().substring("/api/".length()).split("/");
             String method = ex.getRequestMethod();
             String token = cookie(ex, COOKIE);
             if ("POST".equals(method) && token != null && !sameOrigin(ex)) {
                 throw AuthException.forbidden();
             }
+            if ("POST".equals(method) && path.length == 3 && "events".equals(path[0]) && "media".equals(path[2])) {
+                // тело запроса — сам файл, а не параметры формы: читается отдельно
+                Account user = token == null ? null : accounts.authenticate(token).orElse(null);
+                send(ex, 200, upload(ex, path[1], user));
+                return;
+            }
+            Map<String, String> p = params(ex);
             if ("auth".equals(path[0])) {
                 send(ex, 200, auth(ex, method, path, p, token));
                 return;
@@ -325,7 +331,7 @@ public class ApiServer {
                     : Instant.parse(req(p, "startsAt"));
             EventListing l = platform.createEvent(longParam(p, "venueId"), req(p, "title"), start,
                     Duration.ofSeconds(longParam(p, "durationSec")), (int) longParam(p, "capacity"),
-                    longParam(p, "priceKop"), req(p, "recordingUrl"));
+                    longParam(p, "priceKop"), req(p, "recordingUrl"), p.get("audioUrl"));
             return eventJson(l);
         }
         if (path.length < 2) {
@@ -350,6 +356,111 @@ public class ApiServer {
                 return Json.obj("blocked", p.get("email"));
             default:
                 throw new NotFoundException("действие " + path[2]);
+        }
+    }
+
+    // ---------- загрузка записи и звуковой дорожки ----------
+
+    static final long MAX_VIDEO_BYTES = 500L * 1024 * 1024;
+    static final long MAX_AUDIO_BYTES = 50L * 1024 * 1024;
+    private static final java.util.Set<String> VIDEO_EXT = java.util.Set.of("mp4", "webm");
+    private static final java.util.Set<String> AUDIO_EXT = java.util.Set.of("mp3", "ogg", "wav", "m4a");
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+    /**
+     * Организатор выбирает файл в кабинете, браузер отправляет его телом запроса
+     * {@code POST /api/events/{id}/media?kind=video|audio&name=имя_файла}. Файл сохраняется
+     * в каталог записей под именем, которое составляет сервер (имя пользователя в путь не
+     * попадает), и привязывается к мероприятию в базе.
+     */
+    private Object upload(HttpExchange ex, String eventId, Account user) throws IOException {
+        organizer(user);
+        Map<String, String> q = new HashMap<>();
+        parseInto(q, ex.getRequestURI().getRawQuery());
+        String kind = req(q, "kind");
+        String name = req(q, "name").toLowerCase();
+        String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1) : "";
+        boolean video = "video".equals(kind);
+        if (!video && !"audio".equals(kind)) {
+            throw new BusinessException("вид файла: video или audio");
+        }
+        if (!(video ? VIDEO_EXT : AUDIO_EXT).contains(ext)) {
+            throw new BusinessException(video ? "запись: файл MP4 или WebM" : "звуковая дорожка: файл MP3, OGG, WAV или M4A");
+        }
+        if (mediaDir == null) {
+            throw new BusinessException("каталог записей не настроен");
+        }
+        long limit = video ? MAX_VIDEO_BYTES : MAX_AUDIO_BYTES;
+        Path dir = mediaDir.resolve("uploads");
+        Files.createDirectories(dir);
+        byte[] rnd = new byte[4];
+        RANDOM.nextBytes(rnd);
+        String safeId = eventId.replaceAll("[^A-Za-z0-9]", "");
+        String file = safeId + "-" + kind + "-" + String.format("%02x%02x%02x%02x", rnd[0], rnd[1], rnd[2], rnd[3]) + "." + ext;
+        Path target = dir.resolve(file);
+        Path tmp = Files.createTempFile(dir, "upload-", ".part");
+        long total = 0;
+        try (InputStream in = ex.getRequestBody(); OutputStream out = Files.newOutputStream(tmp)) {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > limit) {
+                    throw new BusinessException("файл больше " + limit / (1024 * 1024) + " МБ");
+                }
+                out.write(buf, 0, n);
+            }
+        } catch (IOException | BusinessException e) {
+            Files.deleteIfExists(tmp);
+            throw e;
+        }
+        if (total == 0) {
+            Files.deleteIfExists(tmp);
+            throw new BusinessException("файл пустой");
+        }
+        try {
+            Files.move(tmp, target);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+        String oldVideo = null, oldAudio = null;
+        for (EventListing e : platform.listEvents()) {
+            if (e.getEvent().getId().equals(eventId)) {
+                oldVideo = e.getRecordingUrl();
+                oldAudio = e.getAudioUrl();
+            }
+        }
+        try {
+            EventListing l = platform.attachMedia(eventId, kind, "/media/uploads/" + file);
+            // прежние загруженные файлы концерта больше не используются — удаляем их
+            removeReplaced(oldVideo, l);
+            removeReplaced(oldAudio, l);
+            LOG.info("Загружен файл " + file + " (" + total + " байт) для " + eventId);
+            Map<String, Object> json = eventJson(l);
+            json.put("uploadedBytes", total);
+            return json;
+        } catch (RuntimeException e) {
+            Files.deleteIfExists(target); // мероприятие отклонило файл — в каталоге он не нужен
+            throw e;
+        }
+    }
+
+    private void removeReplaced(String url, EventListing now) {
+        if (url == null || !url.startsWith("/media/uploads/")
+                || url.equals(now.getRecordingUrl()) || url.equals(now.getAudioUrl())) {
+            return;
+        }
+        try {
+            // Удаляем только файл этого концерта, имя которого сформировал сервер.
+            String name = url.substring("/media/uploads/".length());
+            String eventId = now.getEvent().getId().replaceAll("[^A-Za-z0-9]", "");
+            if (!name.matches(java.util.regex.Pattern.quote(eventId)
+                    + "-(video|audio)-[0-9a-f]{8}[.](mp4|webm|mp3|ogg|wav|m4a)")) {
+                return;
+            }
+            Files.deleteIfExists(mediaDir.resolve("uploads").resolve(name));
+        } catch (IOException e) {
+            LOG.warning("Не удалось удалить заменённый файл " + url + ": " + e.getMessage());
         }
     }
 
@@ -394,6 +505,7 @@ public class ApiServer {
                         "viewpointId", r.session.getViewpointId(),
                         "eventTitle", e.getTitle(), "startMs", e.getStart().toEpochMilli(),
                         "durationMs", e.getDuration().toMillis(), "recordingUrl", l.getRecordingUrl(),
+                        "audioUrl", l.getAudioUrl() == null ? "" : l.getAudioUrl(),
                         "serverTimeMs", platform.now().toEpochMilli(),
                         "viewpoints", viewpointsJson(l.getVenue()));
             }
@@ -447,7 +559,7 @@ public class ApiServer {
                 "venueTitle", l.getVenue().getTitle(), "startsAt", e.getStart().toString(),
                 "startMs", e.getStart().toEpochMilli(), "durationSec", e.getDuration().getSeconds(),
                 "capacity", e.getInstanceCapacity(), "priceKop", l.getPriceKop(),
-                "recordingUrl", l.getRecordingUrl(), "cancelled", e.isCancelled());
+                "recordingUrl", l.getRecordingUrl(), "audioUrl", l.getAudioUrl(), "cancelled", e.isCancelled());
     }
 
     private static Map<String, Object> reportJson(EventReport r) {
@@ -631,6 +743,12 @@ public class ApiServer {
             return "audio/ogg";
         } else if (n.endsWith(".mp3")) {
             return "audio/mpeg";
+        } else if (n.endsWith(".webm")) {
+            return "video/webm";
+        } else if (n.endsWith(".wav")) {
+            return "audio/wav";
+        } else if (n.endsWith(".m4a")) {
+            return "audio/mp4";
         } else if (n.endsWith(".woff")) {
             return "font/woff";
         } else if (n.endsWith(".woff2")) {

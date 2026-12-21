@@ -102,6 +102,8 @@ dialog .row{flex-wrap:wrap}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 label{display:flex;flex-direction:column;gap:7px;font-size:14px;color:#cccbd1}
 input,select{width:100%;min-width:0;background:#102342;color:white;font:16px Arial;border:1px solid #ffffff35;padding:12px;border-radius:8px}
+input[type=file]{padding:9px;color:#c1cde3;cursor:pointer}
+input[type=file]::file-selector-button{margin-right:12px;border:0;border-radius:99px;padding:7px 14px;background:#79f1ff;color:#001936;font:600 14px Arial;cursor:pointer}
 dialog .action{padding:14px 22px;gap:12px}
 dialog form .action,dialog details{margin-top:16px}
 summary{cursor:pointer;padding:14px 0;border-top:1px solid var(--line);color:var(--lilac)}

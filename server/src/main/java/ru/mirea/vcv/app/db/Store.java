@@ -149,7 +149,7 @@ public class Store {
         Event e = l.getEvent();
         try (PreparedStatement ps = c.prepareStatement(
                 "INSERT INTO event (event_id, venue_id, title, starts_at, duration_sec, recording_url,"
-                        + " instance_capacity, price_kop, cancelled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+                        + " instance_capacity, price_kop, cancelled, audio_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
             ps.setString(1, e.getId());
             ps.setLong(2, l.getVenue().getId());
             ps.setString(3, e.getTitle());
@@ -159,9 +159,23 @@ public class Store {
             ps.setInt(7, e.getInstanceCapacity());
             ps.setLong(8, l.getPriceKop());
             ps.setBoolean(9, e.isCancelled());
+            ps.setString(10, l.getAudioUrl());
             ps.executeUpdate();
         } catch (SQLException ex) {
             throw new StoreException(ex);
+        }
+    }
+
+    /** Запись и звуковая дорожка мероприятия, выбранные организатором. */
+    public void updateMedia(String eventId, String recordingUrl, String audioUrl) {
+        try (PreparedStatement ps = c.prepareStatement(
+                "UPDATE event SET recording_url = ?, audio_url = ? WHERE event_id = ?")) {
+            ps.setString(1, recordingUrl);
+            ps.setString(2, audioUrl);
+            ps.setString(3, eventId);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            throw new StoreException(e);
         }
     }
 
@@ -179,12 +193,12 @@ public class Store {
         Map<Long, Venue> venues = new LinkedHashMap<>();
         try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery(
                 "SELECT event_id, venue_id, title, starts_at, duration_sec, recording_url, instance_capacity,"
-                        + " price_kop, cancelled FROM event ORDER BY starts_at, event_id")) {
+                        + " price_kop, cancelled, audio_url FROM event ORDER BY starts_at, event_id")) {
             List<Object[]> rows = new ArrayList<>();
             while (rs.next()) {
                 rows.add(new Object[]{rs.getString(1), rs.getLong(2), rs.getString(3),
                         rs.getTimestamp(4).toInstant(), rs.getLong(5), rs.getString(6), rs.getInt(7),
-                        rs.getLong(8), rs.getBoolean(9)});
+                        rs.getLong(8), rs.getBoolean(9), rs.getString(10)});
             }
             for (Object[] r : rows) {
                 long venueId = (Long) r[1];
@@ -194,7 +208,7 @@ public class Store {
                 if ((Boolean) r[8]) {
                     e.cancel();
                 }
-                result.add(new EventListing(e, v, (Long) r[7], (String) r[5]));
+                result.add(new EventListing(e, v, (Long) r[7], (String) r[5], (String) r[9]));
             }
         } catch (SQLException e) {
             throw new StoreException(e);

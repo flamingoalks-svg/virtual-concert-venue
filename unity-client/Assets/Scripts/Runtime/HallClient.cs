@@ -119,7 +119,9 @@ namespace Vcv.Client
             viewpoints.SetViewpoints(resp.viewpoints);
             ui.ShowHall(resp.eventTitle, viewpoints.Viewpoints);
             viewpoints.Show(resp.viewpointId);
-            playback.Configure(api.Absolute(resp.recordingUrl));
+            // звук берётся из дорожки этого мероприятия, а не из файла, встроенного в сборку
+            playback.Configure(api.Absolute(resp.recordingUrl),
+                string.IsNullOrEmpty(resp.audioUrl) ? null : api.Absolute(resp.audioUrl));
             ui.SetInfo(resp.message + ". Вы — " + resp.label + ", экземпляр зала " + resp.instanceNumber);
             if (!polling) StartCoroutine(PollRoutine());
         }
@@ -233,7 +235,7 @@ namespace Vcv.Client
             return serverUrl;
         }
 
-        /// <summary>Ссылка со страницы покупки: /client/index.html?event=E1&amp;ticket=T-... заполняет поля входа.</summary>
+        /// <summary>Ссылка со страницы покупки: /client/index.html?event=E1&amp;ticket=T-...&amp;email=... заполняет поля входа.</summary>
         private void PrefillFromUrl()
         {
             string page = Application.absoluteURL;
@@ -245,6 +247,7 @@ namespace Vcv.Client
                 string v = Uri.UnescapeDataString(kv[1]);
                 if (kv[0] == "event") ui.eventInput.text = v;
                 if (kv[0] == "ticket") ui.codeInput.text = v;
+                if (kv[0] == "email") ui.emailInput.text = v;
             }
         }
     }

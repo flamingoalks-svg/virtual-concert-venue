@@ -31,6 +31,7 @@ namespace Vcv.Client
         public long startMs;
         public long durationMs;
         public string recordingUrl;
+        public string audioUrl;
         public long serverTimeMs;
         public ViewpointDto[] viewpoints;
     }

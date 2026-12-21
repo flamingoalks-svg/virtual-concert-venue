@@ -62,3 +62,7 @@ desktop.ini
 # ===== Blender =====
 *.blend1
 *.blend2
+
+# Файлы, которые организаторы загружают на локальный сервер
+/unity-client/Assets/StreamingAssets/uploads/
+/unity-client/Assets/StreamingAssets/uploads.meta
