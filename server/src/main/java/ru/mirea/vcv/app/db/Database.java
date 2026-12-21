@@ -48,21 +48,24 @@ public final class Database {
                 return 0;
             }
         }
-        String[][] concerts = {{"LUMA — Orbit", "2", "150000"}, {"FORMA — Silk", "7", "110000"},
-            {"NAMI — Tide", "14", "90000"}};
+        // у каждого концерта своя звуковая дорожка, чтобы показы различались на слух
+        String[][] concerts = {{"LUMA — Orbit", "2", "150000", "/media/performance_audio.mp3"},
+            {"FORMA — Silk", "7", "110000", "/media/forma_silk.mp3"},
+            {"NAMI — Tide", "14", "90000", "/media/nami_tide.mp3"}};
         int added = 0;
         for (String[] k : concerts) {
             try (PreparedStatement ps = c.prepareStatement(
                     "INSERT INTO event (event_id, venue_id, title, starts_at, duration_sec, recording_url,"
-                            + " instance_capacity, price_kop)"
+                            + " instance_capacity, price_kop, audio_url)"
                             + " SELECT 'E' || (COALESCE((SELECT MAX(CAST(SUBSTRING(event_id FROM 2) AS INTEGER))"
                             + " FROM event WHERE event_id ~ '^E[0-9]+$'), 0) + 1), MIN(venue_id), ?,"
                             + " date_trunc('day', now() AT TIME ZONE 'Europe/Moscow') AT TIME ZONE 'Europe/Moscow'"
-                            + " + make_interval(days => ?, hours => 20), 180, '/media/performance.mp4', 50, ?"
+                            + " + make_interval(days => ?, hours => 20), 180, '/media/performance.mp4', 50, ?, ?"
                             + " FROM venue")) {
                 ps.setString(1, k[0]);
                 ps.setInt(2, Integer.parseInt(k[1]));
                 ps.setLong(3, Long.parseLong(k[2]));
+                ps.setString(4, k[3]);
                 added += ps.executeUpdate();
             }
         }

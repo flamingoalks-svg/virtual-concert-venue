@@ -200,6 +200,30 @@ function page(title, html, note = '') {
 function status(text, ok = true) { msg.textContent = cap(text); msg.className = ok ? 'ok' : 'err'; msg.scrollIntoView({block: 'nearest'}); }
 const link = (text, data) => `<button class="accent" ${data}>${text}</button>`;
 const field = (name, title, attrs = '') => `<label>${title}<input required name="${name}" ${attrs}></label>`;
+// выбор файлов записи и звуковой дорожки: сохраняются на сервере и привязываются к концерту
+const MEDIA_INPUTS = `<div class="grid"><label>Запись выступления (MP4, WebM)<input type="file" name="video" accept=".mp4,.webm,video/mp4,video/webm"></label>
+  <label>Звуковая дорожка (MP3, OGG, WAV, M4A)<input type="file" name="audio" accept=".mp3,.ogg,.wav,.m4a,audio/*"></label></div>`;
+const fileName = url => url ? decodeURIComponent(url.split('/').pop()) : '';
+function upload(eventId, kind, file) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/events/' + encodeURIComponent(eventId) + '/media?kind=' + kind + '&name=' + encodeURIComponent(file.name));
+    x.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    x.upload.onprogress = e => { if (e.lengthComputable) status((kind === 'video' ? 'Запись' : 'Звук') + ': загружено ' + Math.round(100 * e.loaded / e.total) + ' %'); };
+    x.onload = () => {
+      let data = {}; try { data = JSON.parse(x.responseText); } catch (e) { /* пустой ответ */ }
+      if (x.status === 200) resolve(data); else { const err = Error(data.error || 'HTTP ' + x.status); err.status = x.status; reject(err); }
+    };
+    x.onerror = () => reject(Error('Файл не отправлен: проверьте подключение к серверу.'));
+    x.send(file);
+  });
+}
+async function uploadMedia(eventId, data) {
+  const files = ['video', 'audio'].filter(k => data[k] instanceof File && data[k].size > 0);
+  if (files.length && window.ORBIT_PREVIEW) throw Error('В демо-версии файлы не сохраняются: запустите сервер.');
+  for (const k of files) await upload(eventId, k, data[k]); // сначала запись: у новой записи своя дорожка
+  return files.length;
+}
 
 // Вход и регистрация. После входа выполняется отложенное действие (например, покупка).
 function loginPage(reason = '') {
@@ -247,7 +271,7 @@ function ticket(t) {
   if (t.state === 'RESERVED') control = `<p>Бронь до ${dt(t.reservationExpiresAt)}</p><button class="action" data-pay="${c}">Оплатить ${price(t.priceKop)} · тест</button>`;
   if (['PAID', 'USED'].includes(t.state)) control = demo
     ? '<button class="action" data-room>Открыть обзор зала 360°</button><p class="note">Вход по билету работает в клиенте Unity на сервере.</p>'
-    : `<a class="action" href="/client/index.html?event=${encodeURIComponent(t.eventId)}&ticket=${c}">Войти в зал</a><p class="note">Если клиент Unity не собран, войдите в редакторе: код ${esc(t.eventId)}, билет ${c}, почта ${esc(t.buyerEmail)}.</p>`;
+    : `<a class="action" href="/client/index.html?event=${encodeURIComponent(t.eventId)}&ticket=${c}&email=${encodeURIComponent(t.buyerEmail)}">Войти в зал</a><p class="note">Если клиент Unity не собран, войдите в редакторе: код ${esc(t.eventId)}, билет ${c}, почта ${esc(t.buyerEmail)}.</p>`;
   if (t.state === 'PAID') control += `<form class="unit" id="refund"><h3>Вернуть билет</h3>
   <p class="note">За 10 суток и раньше вернётся 100 %, за 5–9 суток — 50 %, за 3–4 суток — 30 %. Позднее возврат недоступен.</p>
   <input type="hidden" name="code" value="${c}"><button class="outline">Подать заявку на возврат</button></form>`;
@@ -268,7 +292,7 @@ async function studio() {
   <div class="grid">${field('artist', 'Артист', 'maxlength="75"')}${field('title', 'Название концерта', 'maxlength="120"')}
   ${field('time', 'Начало', 'type="datetime-local" value="' + local + '"')}${field('price', 'Цена билета, ₽', 'type="number" step="0.01" min="0" value="1500"')}
   ${field('durationSec', 'Длительность записи, с', 'type="number" min="1" max="86400" value="180"')}${field('capacity', 'Зрителей в одном зале', 'type="number" min="1" value="50"')}</div>
-  ${field('recordingUrl', 'Путь к записи', 'maxlength="500" value="/media/performance.mp4"')}
+  ${MEDIA_INPUTS}<p class="note">Без файлов концерт получит учебную запись и её звуковую дорожку. Заменить файлы можно до начала концерта в разделе «Управление».</p>
   <button class="action">Открыть продажи</button></form></details>
   <details><summary>＋ Создать зал по шаблону</summary><form id="clone"><div class="grid"><label>Шаблон<select name="templateVenueId" required>${opts}</select></label>${field('title', 'Новый зал')}</div><button class="action">Создать зал</button></form></details>
   <h3 class="unit">Продажи и отмена</h3>
@@ -288,6 +312,8 @@ async function report(id) {
   <div class="grid unit">${Object.entries(STATE_TITLES).map(([s, name]) => `<span>${name} <b class="accent">${states[s] || 0}</b></span>`).join('')}</div>
   <p>Возвращено ${price(r.refundedKop)} · В зале ${r.totalViewers}</p>
   ${r.instances.map(i => `<p>Зал №${i.number} · ${i.viewers} из ${i.capacity}</p>`).join('')}
+  <div class="unit"><h3>Запись и звук</h3><p>Запись: ${esc(fileName(e.recordingUrl))}<br>Звук: ${e.audioUrl ? esc(fileName(e.audioUrl)) : 'дорожка самой записи'}</p>
+  ${!e.cancelled && Date.parse(e.startsAt) > Date.now() ? `<form id="media"><input type="hidden" name="event" value="${k}">${MEDIA_INPUTS}<button class="action">Сохранить файлы</button></form>` : '<p class="note">Показ начался или концерт отменён — файлы не меняются.</p>'}</div>
   <div class="unit"><h3>Журнал возвратов</h3>${r.refunds.slice().reverse().map(f => `<p>${esc(f.ticketCode)} · ${esc(f.requester)} · ${dt(f.requestedAt)}<br>${f.basis === 'EVENT_CANCELLATION' ? 'Отмена концерта' : 'Заявка зрителя'} · ${f.approved ? f.percent + ' % · ' + price(f.amountKop) : 'Отказ · ' + esc(f.rejectReason)}</p>`).join('') || '<p>Заявок пока нет</p>'}</div>
   <details><summary>Стоп-лист</summary><form id="block"><input type="hidden" name="event" value="${k}">${field('email', 'Почта зрителя', 'type="email"')}<button class="action">Запретить вход</button></form></details>
   ${e.cancelled ? '<p class="warn">Концерт отменён</p>' : `<div class="unit"><button class="warn outline" data-cancel="${k}">Отменить концерт</button></div>`}`);
@@ -343,7 +369,11 @@ document.addEventListener('click', ev => {
 panel.onsubmit = ev => {
   ev.preventDefault(); const f = ev.target, data = Object.fromEntries(new FormData(f));
   run(async () => {
-    for (const k in data) { if (!/password/i.test(k)) data[k] = data[k].trim(); if (!data[k] && f.id !== 'refund') throw Error('Заполните все поля.'); }
+    for (const k in data) {
+      if (data[k] instanceof File) continue; // файлы необязательны и проверяются при загрузке
+      if (!/password/i.test(k)) data[k] = data[k].trim();
+      if (!data[k] && f.id !== 'refund') throw Error('Заполните все поля.');
+    }
     if (f.id === 'login' || f.id === 'register') {
       if (f.id === 'register' && data.password !== data.password2) throw Error('Пароли не совпадают.');
       const r = await post('auth/' + f.id, f.id === 'login' ? {email: data.email, password: data.password} : {name: data.name, email: data.email, password: data.password});
@@ -363,15 +393,21 @@ panel.onsubmit = ev => {
       status(r.approved ? 'Возвращено ' + r.percent + ' % · ' + price(r.amountKop) : 'Отказ · ' + r.decision, r.approved);
     }
     if (f.id === 'create') {
-      const {venueId, title, artist, time, capacity, price: amount, durationSec, recordingUrl} = data;
+      const {venueId, title, artist, time, capacity, price: amount, durationSec} = data;
       if (artist.includes(' — ')) throw Error('Уберите длинное тире из имени артиста.');
       if (new Date(time) <= new Date()) throw Error('Выберите будущую дату.');
-      const e = await post('events', {venueId, title: artist + ' — ' + title, startsAt: new Date(time).toISOString(), capacity, durationSec, priceKop: Math.round(+amount * 100), recordingUrl});
-      await refresh(); await report(e.id); status('Концерт добавлен в афишу. Код ' + e.id);
+      const e = await post('events', {venueId, title: artist + ' — ' + title, startsAt: new Date(time).toISOString(), capacity, durationSec,
+        priceKop: Math.round(+amount * 100), recordingUrl: '/media/performance.mp4', audioUrl: '/media/performance_audio.mp3'});
+      const n = await uploadMedia(e.id, data);
+      await refresh(); await report(e.id); status('Концерт добавлен в афишу. Код ' + e.id + (n ? ' · файлы сохранены' : ''));
     }
     if (f.id === 'clone') {
       const tpl = (await get('venues')).venues.find(v => v.id == data.templateVenueId);
       const v = await post('venues', {...data, organizerId: tpl.organizerId}); await studio(); status('Создан зал «' + v.title + '».');
+    }
+    if (f.id === 'media') {
+      if (!await uploadMedia(data.event, data)) throw Error('Выберите файл записи или звуковой дорожки.');
+      await refresh(); await report(data.event); status('Файлы сохранены и привязаны к концерту.');
     }
     if (f.id === 'block') { await post('events/' + encodeURIComponent(data.event) + '/block', {email: data.email}); status('Зритель добавлен в стоп-лист.'); }
   });

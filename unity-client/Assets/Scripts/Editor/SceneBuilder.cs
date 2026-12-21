@@ -252,7 +252,7 @@ namespace Vcv.ClientEditor
             var audioGo = new GameObject("Звук сцены");
             audioGo.transform.position = StageAudioPosition;
             stageAudio = audioGo.AddComponent<AudioSource>();
-            stageAudio.clip = Resources.Load<AudioClip>("Audio/performance_audio");
+            // дорожку задаёт мероприятие: клиент загружает её при входе (PlaybackSync.Configure)
             stageAudio.playOnAwake = false;
             stageAudio.spatialBlend = 1f;
             stageAudio.rolloffMode = AudioRolloffMode.Logarithmic;

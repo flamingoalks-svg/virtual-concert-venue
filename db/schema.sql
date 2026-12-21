@@ -39,10 +39,17 @@ CREATE TABLE IF NOT EXISTS event (
     starts_at         TIMESTAMPTZ NOT NULL,
     duration_sec      INTEGER NOT NULL CHECK (duration_sec >= 0),
     recording_url     VARCHAR(500) NOT NULL,
+    audio_url         VARCHAR(500),
     instance_capacity INTEGER NOT NULL CHECK (instance_capacity > 0),
     price_kop         BIGINT NOT NULL CHECK (price_kop >= 0),
     cancelled         BOOLEAN NOT NULL DEFAULT FALSE
 );
+
+-- Звуковая дорожка показа (добавлена на заключительном этапе): у базы, созданной раньше,
+-- столбца нет, поэтому он добавляется отдельно. У учебной записи своя дорожка.
+ALTER TABLE event ADD COLUMN IF NOT EXISTS audio_url VARCHAR(500);
+UPDATE event SET audio_url = '/media/performance_audio.mp3'
+ WHERE audio_url IS NULL AND recording_url = '/media/performance.mp4';
 
 -- Зритель: покупатель билета, заявитель на возврат и участник мероприятия.
 CREATE TABLE IF NOT EXISTS viewer (

@@ -1,5 +1,6 @@
 package ru.mirea.vcv.app;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -253,6 +254,77 @@ public class ApiServerTest {
         assertEquals("nosniff", home.headers().firstValue("X-Content-Type-Options").orElse(""));
     }
 
+    @Test
+    public void organizerUploadsRecordingAndTrackForEachConcert() throws Exception {
+        Browser owner = new Browser();
+        owner.post("/api/auth/register", 200, "email", "owner@example.org", "name", "Владелец", "password", "owner-pass-1");
+        owner.post("/api/events", 200, "venueId", "1", "title", "LUMA — Orbit", "startsInSec", "600",
+                "durationSec", "180", "capacity", "50", "priceKop", "100", "recordingUrl", "/media/performance.mp4",
+                "audioUrl", "/media/performance_audio.mp3");
+        owner.post("/api/events", 200, "venueId", "1", "title", "FORMA — Silk", "startsInSec", "600",
+                "durationSec", "180", "capacity", "50", "priceKop", "100", "recordingUrl", "/media/performance.mp4");
+
+        // организатор выбирает в кабинете видео, затем звуковую дорожку второго концерта
+        byte[] video = "VIDEO-FORMA".getBytes(StandardCharsets.UTF_8);
+        byte[] track = "TRACK-FORMA-SILK".getBytes(StandardCharsets.UTF_8);
+        String v = owner.upload("/api/events/E2/media?kind=video&name=" + enc("Forma концерт.MP4"), 200, video);
+        String videoUrl = field(v, "recordingUrl");
+        assertTrue(videoUrl, videoUrl.matches("/media/uploads/E2-video-[0-9a-f]{8}\\.mp4"));
+        assertTrue("у новой записи нет чужой дорожки", v.contains("\"audioUrl\":null"));
+        String a = owner.upload("/api/events/E2/media?kind=audio&name=" + enc("../../silk.mp3"), 200, track);
+        String trackUrl = field(a, "audioUrl"); // заменяется ниже
+        assertTrue(trackUrl, trackUrl.matches("/media/uploads/E2-audio-[0-9a-f]{8}\\.mp3"));
+        assertEquals(videoUrl, field(a, "recordingUrl"));
+
+        // файл сохранён в каталоге записей и отдаётся по ссылке без изменений
+        HttpResponse<byte[]> got = http.send(HttpRequest.newBuilder(uri(trackUrl)).build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, got.statusCode());
+        assertArrayEquals(track, got.body());
+        assertEquals("audio/mpeg", got.headers().firstValue("Content-Type").orElse(""));
+        assertTrue(Files.isRegularFile(media.resolve(trackUrl.substring("/media/".length()))));
+
+        // у двух концертов разные дорожки, и клиент получает дорожку своего концерта при входе
+        String list = owner.get("/api/events", 200);
+        assertTrue(list.contains("\"audioUrl\":\"/media/performance_audio.mp3\""));
+        assertTrue(list.contains("\"audioUrl\":\"" + trackUrl + "\""));
+        Browser anna = new Browser();
+        anna.post("/api/auth/register", 200, "email", "anna@example.org", "name", "Анна", "password", "anna-pass-1");
+        String code = field(anna.post("/api/tickets", 200, "eventId", "E2"), "code");
+        anna.post("/api/payments/confirm", 200, "code", code);
+        String enter = new Browser().post("/api/hall/enter", 200, "eventId", "E2", "code", code,
+                "email", "anna@example.org");
+        assertEquals(videoUrl, field(enter, "recordingUrl"));
+        assertEquals(trackUrl, field(enter, "audioUrl"));
+
+        // зритель и гость загружать не могут; чужие типы файлов и пустой файл отклоняются
+        anna.upload("/api/events/E2/media?kind=audio&name=x.mp3", 403, track);
+        new Browser().upload("/api/events/E2/media?kind=audio&name=x.mp3", 401, track);
+        assertTrue(owner.upload("/api/events/E2/media?kind=audio&name=run.exe", 400, track).contains("MP3"));
+        assertTrue(owner.upload("/api/events/E2/media?kind=video&name=clip.mp3", 400, track).contains("MP4"));
+        assertTrue(owner.upload("/api/events/E2/media?kind=audio&name=x.mp3", 400, new byte[0]).contains("пустой"));
+        owner.upload("/api/events/E9/media?kind=audio&name=x.mp3", 404, track);
+
+        // замена дорожки до начала: новый файл привязан, прежний удалён из каталога
+        byte[] track2 = "TRACK-FORMA-SILK-V2".getBytes(StandardCharsets.UTF_8);
+        String newTrack = field(owner.upload("/api/events/E2/media?kind=audio&name=silk2.mp3", 200, track2), "audioUrl");
+        assertFalse(Files.exists(media.resolve(trackUrl.substring("/media/".length()))));
+        assertTrue(Files.isRegularFile(media.resolve(newTrack.substring("/media/".length()))));
+        trackUrl = newTrack;
+
+        // после начала показа запись не меняется: зрители уже смотрят её
+        clock.advance(Duration.ofSeconds(601));
+        assertTrue(owner.upload("/api/events/E2/media?kind=audio&name=late.mp3", 400, track).contains("начался"));
+        assertEquals(trackUrl, field(owner.get("/api/events", 200).split("FORMA")[1], "audioUrl"));
+        try (java.util.stream.Stream<Path> files = Files.list(media.resolve("uploads"))) {
+            assertEquals("в каталоге только принятые файлы", 2, files.count());
+        }
+    }
+
+    private static String enc(String s) {
+        return URLEncoder.encode(s, StandardCharsets.UTF_8);
+    }
+
     private URI uri(String path) {
         return URI.create("http://localhost:" + server.port() + path);
     }
@@ -275,6 +347,14 @@ public class ApiServerTest {
 
         String get(String path, int expected) throws IOException, InterruptedException {
             HttpResponse<String> r = send(HttpRequest.newBuilder(uri(path)).GET());
+            assertEquals(r.body(), expected, r.statusCode());
+            return r.body();
+        }
+
+        String upload(String path, int expected, byte[] data) throws IOException, InterruptedException {
+            HttpResponse<String> r = send(HttpRequest.newBuilder(uri(path))
+                    .header("Content-Type", "application/octet-stream")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(data)));
             assertEquals(r.body(), expected, r.statusCode());
             return r.body();
         }

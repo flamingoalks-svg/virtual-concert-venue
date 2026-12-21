@@ -4,7 +4,12 @@
 опрашивает состояние зала так же, как клиент Unity (два раза в секунду), раз
 в несколько секунд проверяет синхронность показа и иногда отправляет реакцию.
 Скрипт печатает распределение зрителей по экземплярам, время ответа сервера
-и расхождение позиции воспроизведения между зрителями.
+и точность позиции показа. Точность считается относительно расписания: время
+начала концерта известно (startMs мероприятия), поэтому ожидаемая позиция в
+момент ответа — время сервера минус время начала. Отдельно печатается, насколько
+позиция устаревает к моменту, когда ответ доходит до зрителя (по часам
+компьютера, на котором запущен скрипт; при запуске на компьютере сервера часы
+общие).
 
 Мероприятие создаёт организатор, поэтому скрипту нужен аккаунт организатора или
 владельца. Каждый зритель регистрирует свой аккаунт (load-…@example.org).
@@ -23,7 +28,8 @@ import urllib.request
 
 
 def call(base, method, path, session=None, **params):
-    """Запрос к API. session — словарь, в котором хранится cookie сеанса между запросами."""
+    """Запрос к API. session — словарь, в котором хранится cookie сеанса между запросами.
+    Возвращает тело ответа, время ответа в мс и момент середины запроса по часам скрипта (мс)."""
     data = urllib.parse.urlencode(params).encode()
     if method == "GET":
         req = urllib.request.Request(base + path + "?" + data.decode())
@@ -32,11 +38,14 @@ def call(base, method, path, session=None, **params):
     if session is not None and session.get("cookie"):
         req.add_header("Cookie", session["cookie"])
     t0 = time.perf_counter()
+    w0 = time.time()
     with urllib.request.urlopen(req, timeout=10) as r:
         body = json.loads(r.read().decode("utf-8"))
         cookie = r.headers.get("Set-Cookie")
         if session is not None and cookie:
             session["cookie"] = cookie.split(";", 1)[0]
+    w1 = time.time()
+    call.last_mid_ms = (w0 + w1) / 2 * 1000
     return body, (time.perf_counter() - t0) * 1000
 
 
@@ -54,8 +63,10 @@ def main():
     run_id = str(int(time.time()))
 
     ev, _ = call(a.server, "POST", "/api/events", org, venueId=1, title="Нагрузочный сценарий", startsInSec=3,
-                 durationSec=180, capacity=a.capacity, priceKop=100000, recordingUrl="/media/performance.mp4")
-    print("мероприятие", ev["id"])
+                 durationSec=180, capacity=a.capacity, priceKop=100000, recordingUrl="/media/performance.mp4",
+                 audioUrl="/media/performance_audio.mp3")
+    start_ms, dur_ms = ev["startMs"], ev["durationSec"] * 1000
+    print("мероприятие", ev["id"], "начало", time.strftime("%H:%M:%S", time.localtime(start_ms / 1000)))
     viewers = []
     for i in range(a.viewers):
         email = f"load-{run_id}-{i}@example.org"
@@ -86,8 +97,8 @@ def main():
                 with lock:
                     latencies.append(ms)
                     seen_reactions[idx] = seen_reactions.get(idx, 0) + len(s["reactions"])
-                    # позиция, пересчитанная на общий момент времени сервера
-                    positions.append((s["serverTimeMs"], s["positionMs"]))
+                    # позиция показа, время сервера и момент получения ответа по часам скрипта
+                    positions.append((s["serverTimeMs"], s["positionMs"], call.last_mid_ms))
                 if k % 10 == 0:
                     _, ms = call(a.server, "GET", "/api/hall/sync", token=v["token"], clientPosMs=s["positionMs"])
                     with lock:
@@ -106,13 +117,26 @@ def main():
     for t in threads:
         t.join()
 
-    drift = [abs(pos - (srv - positions[0][0]) - positions[0][1]) for srv, pos in positions]
+    def expected(t_ms):
+        return min(max(t_ms - start_ms, 0), dur_ms)
+
+    # 1) точность относительно расписания: ожидаемая позиция по известному времени начала
+    by_schedule = [abs(pos - expected(srv)) for srv, pos, _ in positions]
+    # 2) насколько позиция устарела к моменту получения ответа зрителем
+    at_viewer = sorted(abs(pos - expected(mid)) for _, pos, mid in positions)
+    # 3) прежний показатель: согласованность ответов между собой относительно первого ответа
+    first_srv, first_pos, _ = positions[0]
+    consistency = [abs(pos - (srv - first_srv) - first_pos) for srv, pos, _ in positions]
     lat = sorted(latencies)
     rep, _ = call(a.server, "GET", "/api/events/" + ev["id"], org)
     print(f"запросов: {len(latencies)}, ошибок: {len(errors)}")
     print(f"время ответа, мс: медиана {statistics.median(lat):.1f}, 95-й процентиль {lat[int(len(lat) * 0.95)]:.1f},"
           f" максимум {lat[-1]:.1f}")
-    print(f"расхождение позиции показа с расписанием, мс: максимум {max(drift):.0f}")
+    print(f"ответов с позицией показа: {len(positions)}")
+    print(f"отклонение позиции от расписания (известное время начала), мс: максимум {max(by_schedule):.0f}")
+    print(f"отставание позиции к моменту получения ответа, мс: медиана {statistics.median(at_viewer):.1f},"
+          f" 95-й процентиль {at_viewer[int(len(at_viewer) * 0.95)]:.1f}, максимум {at_viewer[-1]:.1f}")
+    print(f"согласованность ответов относительно первого ответа, мс: максимум {max(consistency):.0f}")
     print(f"реакций получено зрителями: {sum(seen_reactions.values())}")
     print("зрителей в зале по данным сервера:", rep["totalViewers"],
           [(i["number"], i["viewers"]) for i in rep["instances"]])

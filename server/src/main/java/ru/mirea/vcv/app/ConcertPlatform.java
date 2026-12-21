@@ -105,10 +105,20 @@ public class ConcertPlatform {
 
     public synchronized EventListing createEvent(long venueId, String title, Instant start, Duration duration,
                                                  int instanceCapacity, long priceKop, String recordingUrl) {
+        return createEvent(venueId, title, start, duration, instanceCapacity, priceKop, recordingUrl, null);
+    }
+
+    public synchronized EventListing createEvent(long venueId, String title, Instant start, Duration duration,
+                                                 int instanceCapacity, long priceKop, String recordingUrl,
+                                                 String audioUrl) {
         requireText(title, "название мероприятия");
         requireText(recordingUrl, "ссылка на запись");
         requireLength(title, 200, "название мероприятия");
         requireLength(recordingUrl, 500, "ссылка на запись");
+        String audio = audioUrl == null || audioUrl.trim().isEmpty() ? null : audioUrl.trim();
+        if (audio != null) {
+            requireLength(audio, 500, "ссылка на звуковую дорожку");
+        }
         if (duration.compareTo(MAX_DURATION) > 0) {
             throw new BusinessException("длительность записи должна быть не больше 24 ч");
         }
@@ -118,9 +128,44 @@ public class ConcertPlatform {
         return tx(() -> {
             Venue v = venueOrThrow(venueId);
             Event e = new Event(store.nextEventId(), title.trim(), start, duration, instanceCapacity);
-            EventListing l = new EventListing(e, v, priceKop, recordingUrl.trim());
+            EventListing l = new EventListing(e, v, priceKop, recordingUrl.trim(), audio);
             store.insertEvent(l);
             register(l);
+            return l;
+        });
+    }
+
+    /**
+     * Организатор заменяет запись выступления ({@code kind = video}) или её звуковую дорожку
+     * ({@code kind = audio}) файлом, загруженным в кабинете. После начала показа зрители уже
+     * смотрят запись, поэтому замена запрещена; отменённое мероприятие тоже не меняется.
+     */
+    public synchronized EventListing attachMedia(String eventId, String kind, String url) {
+        EventRuntime rt = runtime(eventId);
+        EventListing l = rt.listing;
+        Event e = l.getEvent();
+        requireText(url, "ссылка на файл");
+        requireLength(url, 500, "ссылка на файл");
+        if (e.isCancelled()) {
+            throw new BusinessException("мероприятие отменено: запись не меняется");
+        }
+        if (!clock.instant().isBefore(e.getStart())) {
+            throw new BusinessException("показ уже начался: запись и звук можно заменить только до начала");
+        }
+        String video = l.getRecordingUrl();
+        String audio = l.getAudioUrl();
+        if ("video".equals(kind)) {
+            video = url.trim();
+            audio = null; // у новой записи своя дорожка: прежняя к ней не относится
+        } else if ("audio".equals(kind)) {
+            audio = url.trim();
+        } else {
+            throw new BusinessException("вид файла: video или audio");
+        }
+        String v = video, a = audio;
+        return tx(() -> {
+            store.updateMedia(eventId, v, a);
+            EventListing.replaceMedia(l, v, a);
             return l;
         });
     }
